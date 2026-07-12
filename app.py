@@ -25,12 +25,16 @@ from portfolio import Holding, load_holdings, summarize
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 
-# Each tab: a slug (URL), a display label, and the CSV backing it.
+# Each tab: a slug (URL), a display label, the CSV backing it, and the currency
+# the CSV is denominated in. Live US quotes are only fetched for USD portfolios.
 PORTFOLIOS = [
-    {"slug": "me", "label": "My Portfolio", "csv": "Vested_Holdings.csv"},
-    {"slug": "wife", "label": "My Wife Portfolio", "csv": "Wife_Holdings.csv"},
+    {"slug": "me", "label": "My Portfolio", "csv": "Vested_Holdings.csv", "currency": "USD", "broker": "Vested"},
+    {"slug": "wife", "label": "My Wife Portfolio", "csv": "Wife_Holdings.csv", "currency": "USD", "broker": "Vested"},
+    {"slug": "wife-kite", "label": "My Wife Kite Portfolio", "csv": "Wife_Kite_Holdings.csv", "currency": "INR", "broker": "Zerodha Kite"},
 ]
 COMBINED = {"slug": "dashboard", "label": "My Dashboard"}
+BASE_CURRENCY = "INR"  # household totals are normalised to this
+FX_FALLBACK = 88.0     # used only if the live USD/INR rate can't be fetched
 
 # Categorical palette (light mode) from the data-viz reference palette.
 SERIES_COLORS = [
@@ -85,30 +89,53 @@ def _inr_short(value: float | None) -> str:
     return _format_inr(value)
 
 
-def inr_block(value_usd: float | None, invested_usd: float | None) -> dict:
-    """Convert a portfolio's USD totals to INR and estimate after-tax withdrawal.
+def _format_usd(value: float | None) -> str:
+    if value is None:
+        return "–"
+    neg = value < 0
+    return f"{'-' if neg else ''}${abs(value):,.2f}"
 
-    Tax is applied only to positive gains, at the LTCG effective rate. Uses the
-    current FX rate for both value and gains (a simplification — actual Indian
-    tax uses INR gains at buy/sell-date rates).
-    """
+
+def fmt_money(value: float | None, currency: str = "USD") -> str:
+    """Currency-aware money formatter used as a Jinja filter."""
+    return _format_inr(value) if currency == "INR" else _format_usd(value)
+
+
+def usd_inr_rate() -> tuple[float, bool]:
+    """Return (rate, is_live). Falls back to a constant if the fetch fails."""
     fx = prices.get_fx("USDINR=X")
-    rate = fx.price if fx else None
-    value_usd = value_usd or 0.0
-    invested_usd = invested_usd or 0.0
-    gain_usd = value_usd - invested_usd
+    return (fx.price, True) if fx else (FX_FALLBACK, False)
 
-    if rate is None:
-        return {"available": False, "rate": None}
 
-    value_inr = value_usd * rate
-    gain_inr = gain_usd * rate
+def inr_block(value: float | None, invested: float | None, currency: str = "USD") -> dict:
+    """INR value + after-tax withdrawal estimate for a portfolio.
+
+    For USD portfolios the totals are converted at the current USD/INR rate
+    (`converted=True`). For INR portfolios the totals are already in rupees, so
+    no conversion happens. Tax is applied only to positive gains at the LTCG
+    effective rate (a simplification — actual Indian tax uses the ₹1.25L
+    exemption and buy/sell-date FX for foreign shares).
+    """
+    value = value or 0.0
+    invested = invested or 0.0
+
+    if currency == "INR":
+        rate, converted, live = 1.0, False, True
+        value_inr, gain_inr = value, value - invested
+    else:
+        rate, live = usd_inr_rate()
+        converted = True
+        value_inr = value * rate
+        gain_inr = (value - invested) * rate
+
     tax_inr = gain_inr * EFFECTIVE_TAX if gain_inr > 0 else 0.0
     after_tax_inr = value_inr - tax_inr
 
     return {
         "available": True,
+        "converted": converted,
         "rate": rate,
+        "rate_live": live,
         "value_inr": value_inr,
         "value_fmt": _format_inr(value_inr),
         "value_short": _inr_short(value_inr),
@@ -123,16 +150,19 @@ def inr_block(value_usd: float | None, invested_usd: float | None) -> dict:
 
 app = Flask(__name__)
 app.config["LIVE_PRICES"] = True  # override current prices with live Yahoo quotes
+app.jinja_env.filters["money"] = fmt_money
 
 
-def apply_live_prices(holdings: list[Holding]) -> dict:
+def apply_live_prices(holdings: list[Holding], currency: str = "USD") -> dict:
     """Overlay live quotes on holdings, keeping CSV quantity/avg cost.
 
     Returns freshness metadata for the page banner. On any failure or when
-    disabled, holdings keep their CSV snapshot values.
+    disabled, holdings keep their CSV snapshot values. Only USD (US-listed)
+    portfolios are fetched live; INR holdings (incl. mutual funds) use the
+    CSV snapshot, which is the broker's last close.
     """
-    meta = {"live": False, "as_of": None, "live_count": 0, "total": len(holdings)}
-    if not app.config["LIVE_PRICES"] or not holdings:
+    meta = {"live": False, "as_of": None, "live_count": 0, "total": len(holdings), "supported": currency == "USD"}
+    if not app.config["LIVE_PRICES"] or not holdings or currency != "USD":
         return meta
 
     quotes = prices.get_quotes([h.symbol for h in holdings])
@@ -174,7 +204,7 @@ def _nav(active: str) -> list[dict]:
     return items
 
 
-def _holding_dict(h: Holding, total_value: float) -> dict:
+def _holding_dict(h: Holding, total_value: float, currency: str = "USD") -> dict:
     weight = (h.current_value / total_value * 100.0) if h.current_value and total_value else None
     return {
         "symbol": h.symbol,
@@ -189,6 +219,7 @@ def _holding_dict(h: Holding, total_value: float) -> dict:
         "weight": weight,
         "price_change_pct": h.price_change_pct,
         "is_m7": is_m7(h.symbol),
+        "currency": currency,
     }
 
 
@@ -226,21 +257,24 @@ def load_portfolio(portfolio: dict) -> dict:
     still renders with an empty state instead of erroring.
     """
     path = _csv_path(portfolio)
+    currency = portfolio.get("currency", "USD")
     holdings: list[Holding] = []
     mapping: dict[str, str] = {}
     if os.path.exists(path):
         holdings, mapping = load_holdings(path)
 
-    price_meta = apply_live_prices(holdings)
+    price_meta = apply_live_prices(holdings, currency)
 
     summary = summarize(holdings)
     total_value = summary["value"] or 0.0
-    rows = [_holding_dict(h, total_value) for h in holdings]
+    rows = [_holding_dict(h, total_value, currency) for h in holdings]
     rows.sort(key=lambda r: r["current_value"] or 0.0, reverse=True)
 
     return {
         "slug": portfolio["slug"],
         "label": portfolio["label"],
+        "currency": currency,
+        "broker": portfolio.get("broker", ""),
         "summary": summary,
         "holdings": rows,
         "allocation": _allocation(rows, total_value),
@@ -249,60 +283,76 @@ def load_portfolio(portfolio: dict) -> dict:
         "exists": os.path.exists(path),
         "has_price_change": any(r["price_change_pct"] is not None for r in rows),
         "prices": price_meta,
-        "inr": inr_block(summary["value"], summary["invested"]),
+        "inr": inr_block(summary["value"], summary["invested"], currency),
     }
 
 
 def build_combined() -> dict:
-    """Merge every configured portfolio into a household view.
+    """Merge every portfolio into a household view, normalised to INR.
 
-    Holdings sharing a ticker are consolidated (summed shares/cost/value).
+    USD portfolios are converted at the current USD/INR rate so that totals,
+    the allocation and the consolidated table are all in one currency. Holdings
+    sharing a ticker are consolidated (summed shares/cost/value).
     """
     parts = [load_portfolio(p) for p in PORTFOLIOS]
     funded = [p for p in parts if p["summary"]["count"] > 0]
+    rate, rate_live = usd_inr_rate()
 
+    def to_inr(amount: float | None, currency: str) -> float:
+        if not amount:
+            return 0.0
+        return amount * (rate if currency == "USD" else 1.0)
+
+    for p in parts:
+        cur = p["currency"]
+        p["value_inr"] = to_inr(p["summary"]["value"], cur)
+        p["invested_inr"] = to_inr(p["summary"]["invested"], cur)
+        p["pnl_inr"] = p["value_inr"] - p["invested_inr"]
+
+    grand_invested = sum(p["invested_inr"] for p in parts)
+    grand_value = sum(p["value_inr"] for p in parts)
     grand = {
-        "invested": sum(p["summary"]["invested"] or 0.0 for p in parts),
-        "value": sum(p["summary"]["value"] or 0.0 for p in parts),
+        "invested": grand_invested,
+        "value": grand_value,
         "count": sum(p["summary"]["count"] for p in parts),
+        "unrealised_pnl": grand_value - grand_invested,
+        "unrealised_pnl_pct": ((grand_value - grand_invested) / grand_invested * 100.0) if grand_invested else None,
     }
-    grand["unrealised_pnl"] = grand["value"] - grand["invested"]
-    grand["unrealised_pnl_pct"] = (
-        grand["unrealised_pnl"] / grand["invested"] * 100.0 if grand["invested"] else None
-    )
+    for p in parts:
+        p["weight_pct"] = (p["value_inr"] / grand_value * 100.0) if grand_value else None
 
-    # Consolidate holdings by ticker across all portfolios.
+    # Consolidate holdings by ticker across all portfolios, values in INR.
     merged: dict[str, dict] = {}
     for p in parts:
+        cur = p["currency"]
         for r in p["holdings"]:
             m = merged.setdefault(r["symbol"], {
-                "symbol": r["symbol"], "name": r["name"],
-                "quantity": 0.0, "invested": 0.0, "current_value": 0.0,
-                "current_price": r["current_price"], "price_change_pct": r["price_change_pct"],
-                "owners": [],
+                "symbol": r["symbol"], "name": r["name"], "quantity": 0.0,
+                "invested_inr": 0.0, "value_inr": 0.0,
+                "price_change_pct": r["price_change_pct"], "owners": [],
             })
             m["quantity"] += r["quantity"] or 0.0
-            m["invested"] += r["invested"] or 0.0
-            m["current_value"] += r["current_value"] or 0.0
+            m["invested_inr"] += to_inr(r["invested"], cur)
+            m["value_inr"] += to_inr(r["current_value"], cur)
             m["owners"].append(p["label"])
 
-    total_value = grand["value"]
     rows = []
     for m in merged.values():
-        invested = m["invested"] or None
-        value = m["current_value"] or None
+        invested = m["invested_inr"] or None
+        value = m["value_inr"] or None
         pnl = (value - invested) if (value is not None and invested is not None) else None
+        qty = m["quantity"]
         rows.append({
             "symbol": m["symbol"],
             "name": m["name"],
-            "quantity": m["quantity"],
-            "avg_cost": (invested / m["quantity"]) if (invested and m["quantity"]) else None,
-            "current_price": m["current_price"],
+            "quantity": qty,
+            "avg_cost": (invested / qty) if (invested and qty) else None,
+            "current_price": (value / qty) if (value and qty) else None,
             "invested": invested,
             "current_value": value,
             "pnl": pnl,
             "pnl_pct": (pnl / invested * 100.0) if (pnl is not None and invested) else None,
-            "weight": (value / total_value * 100.0) if (value and total_value) else None,
+            "weight": (value / grand_value * 100.0) if (value and grand_value) else None,
             "price_change_pct": m["price_change_pct"],
             "owners": ", ".join(sorted(set(m["owners"]))),
             "is_m7": is_m7(m["symbol"]),
@@ -319,14 +369,17 @@ def build_combined() -> dict:
 
     return {
         "grand": grand,
+        "currency": BASE_CURRENCY,
+        "fx_rate": rate,
+        "fx_live": rate_live,
         "parts": parts,
         "funded_count": len(funded),
         "holdings": rows,
-        "allocation": _allocation(rows, total_value),
+        "allocation": _allocation(rows, grand_value),
         "has_price_change": any(r["price_change_pct"] is not None for r in rows),
         "multi_owner": any(len(set(m["owners"])) > 1 for m in merged.values()),
         "prices": price_meta,
-        "inr": inr_block(grand["value"], grand["invested"]),
+        "inr": inr_block(grand_value, grand_invested, BASE_CURRENCY),
     }
 
 

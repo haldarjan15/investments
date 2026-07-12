@@ -11,50 +11,53 @@
   {% include '_nav.html' %}
 
   <main class="container">
-    <h1 class="page-title">{{ label }}</h1>
+    <h1 class="page-title">{{ label }}{% if broker %}<span class="subtle">{{ broker }} · {{ currency }}</span>{% endif %}</h1>
 
     {% if summary.count == 0 %}
     <section class="panel empty">
       <h2>No holdings yet</h2>
       <p>This portfolio is backed by <code>{{ source }}</code>{% if not exists %} (file not found){% endif %}.</p>
-      <p>Add a Vested holdings export there — send me the PDF and I'll convert it, or drop a CSV with columns like
-        <code>Name, Ticker, Total Shares Held, Current Price, Average Cost, Total Amount Invested</code>.</p>
+      <p>Add a broker holdings export there — send me the PDF and I'll convert it.</p>
     </section>
     {% else %}
 
     {% if prices.live %}
     <div class="pricebar live"><span class="dot-live"></span>Live prices via Yahoo · updated {{ prices.as_of }} · {{ prices.live_count }}/{{ prices.total }} live</div>
-    {% else %}
+    {% elif prices.supported %}
     <div class="pricebar stale">Showing CSV snapshot prices — live quotes unavailable.</div>
+    {% else %}
+    <div class="pricebar stale">Snapshot prices from your broker statement (last close).</div>
     {% endif %}
 
     <!-- KPI cards -->
     <section class="cards">
       <div class="card">
         <div class="card-label">INVESTED</div>
-        <div class="card-value">{{ m.money(summary.invested) }}</div>
+        <div class="card-value">{{ summary.invested | money(currency) }}</div>
       </div>
       <div class="card">
         <div class="card-label">CURRENT</div>
-        <div class="card-value">{{ m.money(summary.value) }}</div>
+        <div class="card-value">{{ summary.value | money(currency) }}</div>
       </div>
       <div class="card">
         <div class="card-label">UNREALISED P&amp;L</div>
-        <div class="card-value {{ m.sign(summary.unrealised_pnl) }}">{{ m.money(summary.unrealised_pnl) }}</div>
+        <div class="card-value {{ m.sign(summary.unrealised_pnl) }}">{{ summary.unrealised_pnl | money(currency) }}</div>
         <div class="card-sub {{ m.sign(summary.unrealised_pnl_pct) }}">{{ m.pct(summary.unrealised_pnl_pct) }}</div>
       </div>
       <div class="card">
         <div class="card-label">HOLDINGS</div>
         <div class="card-value">{{ summary.count }}</div>
       </div>
-      {% if inr.available %}
+      {% if inr.converted %}
       <div class="card accent-inr">
         <div class="card-label">CURRENT VALUE (INR)</div>
         <div class="card-value">{{ inr.value_fmt }}</div>
-        <div class="card-note">{{ inr.value_short }} · @ ₹{{ "%.2f"|format(inr.rate) }}/$</div>
+        <div class="card-note">{{ inr.value_short }} · @ ₹{{ "%.2f"|format(inr.rate) }}/${% if not inr.rate_live %} (approx){% endif %}</div>
       </div>
+      {% endif %}
+      {% if inr.available %}
       <div class="card accent-inr">
-        <div class="card-label">AFTER-TAX WITHDRAWAL (INR)</div>
+        <div class="card-label">AFTER-TAX {{ 'WITHDRAWAL' if inr.converted else 'VALUE' }} (INR)</div>
         <div class="card-value">{{ inr.after_tax_fmt }}</div>
         <div class="card-note">less {{ inr.tax_fmt }} tax · {{ inr.tax_label }}</div>
       </div>
@@ -100,10 +103,10 @@
                 {% if h.name and h.name != h.symbol %}<span class="nm">{{ h.name }}</span>{% endif %}
               </td>
               <td>{{ "{:g}".format(h.quantity) }}</td>
-              <td>{{ m.money(h.avg_cost) }}</td>
-              <td>{{ m.money(h.current_price) }}</td>
-              <td>{{ m.money(h.invested) }}</td>
-              <td>{{ m.money(h.current_value) }}</td>
+              <td>{{ h.avg_cost | money(currency) }}</td>
+              <td>{{ h.current_price | money(currency) }}</td>
+              <td>{{ h.invested | money(currency) }}</td>
+              <td>{{ h.current_value | money(currency) }}</td>
               <td class="{{ m.sign(h.pnl_pct) }}">{{ m.pct(h.pnl_pct) }}</td>
               <td>{{ "{:.2f}".format(h.weight) if h.weight is not none else "–" }}%</td>
               {% if has_price_change %}<td class="{{ m.sign(h.price_change_pct) }}">{{ m.pct(h.price_change_pct) }}</td>{% endif %}
