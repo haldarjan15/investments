@@ -135,6 +135,15 @@ a.sym:hover { text-decoration: underline; }
   border-radius: 6px;
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
+.card-note {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.card.accent-inr {
+  border-color: color-mix(in srgb, var(--series-violet, #4a3aa7) 40%, var(--border));
+  background: color-mix(in srgb, #4a3aa7 5%, var(--surface));
+}
 
 /* Panels */
 .panel {

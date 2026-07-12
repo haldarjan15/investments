@@ -71,6 +71,26 @@ def get_quotes(tickers: list[str]) -> dict[str, Quote]:
     return {t: _CACHE[t] for t in unique if t in _CACHE}
 
 
+_FX_CACHE: dict[str, Quote] = {}
+
+
+def get_fx(pair: str = "USDINR=X") -> Quote | None:
+    """Return a cached FX quote (e.g. USD->INR). None if unavailable."""
+    now = time.time()
+    cached = _FX_CACHE.get(pair)
+    if cached and now - cached.fetched_at <= CACHE_TTL_SECONDS:
+        return cached
+    try:
+        import yfinance as yf
+        fi = yf.Ticker(pair).fast_info
+        price = getattr(fi, "last_price", None)
+        if price and price > 0:
+            _FX_CACHE[pair] = Quote(price=float(price), prev_close=None, fetched_at=now)
+    except Exception:
+        pass
+    return _FX_CACHE.get(pair)
+
+
 def newest_fetch_time(tickers: list[str]) -> float | None:
     """Most recent fetch timestamp across the given tickers (for a freshness label)."""
     times = [_CACHE[t.strip().upper()].fetched_at

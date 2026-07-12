@@ -47,6 +47,18 @@
         <div class="card-label">HOLDINGS</div>
         <div class="card-value">{{ summary.count }}</div>
       </div>
+      {% if inr.available %}
+      <div class="card accent-inr">
+        <div class="card-label">CURRENT VALUE (INR)</div>
+        <div class="card-value">{{ inr.value_fmt }}</div>
+        <div class="card-note">{{ inr.value_short }} · @ ₹{{ "%.2f"|format(inr.rate) }}/$</div>
+      </div>
+      <div class="card accent-inr">
+        <div class="card-label">AFTER-TAX WITHDRAWAL (INR)</div>
+        <div class="card-value">{{ inr.after_tax_fmt }}</div>
+        <div class="card-note">less {{ inr.tax_fmt }} tax · {{ inr.tax_label }}</div>
+      </div>
+      {% endif %}
     </section>
 
     <!-- Allocation -->

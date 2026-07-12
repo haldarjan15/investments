@@ -47,6 +47,80 @@ M7_TICKERS = {"AAPL", "MSFT", "GOOGL", "GOOG", "AMZN", "NVDA", "META", "TSLA"}
 def is_m7(symbol: str) -> bool:
     return symbol.strip().upper() in M7_TICKERS
 
+
+# India capital-gains assumption for the withdrawal estimate: long-term (>24mo)
+# equity at 12.5% + 4% health & education cess. Tax applies to GAINS only.
+LTCG_RATE = 0.125
+CESS = 0.04
+EFFECTIVE_TAX = LTCG_RATE * (1 + CESS)  # ~0.13
+TAX_LABEL = "12.5% LTCG + 4% cess"
+
+
+def _format_inr(value: float | None) -> str:
+    """Format a number with Indian digit grouping and a ₹ sign."""
+    if value is None:
+        return "–"
+    neg = value < 0
+    whole, dec = f"{abs(value):.2f}".split(".")
+    if len(whole) > 3:
+        last3, rest = whole[-3:], whole[:-3]
+        groups = []
+        while len(rest) > 2:
+            groups.insert(0, rest[-2:])
+            rest = rest[:-2]
+        if rest:
+            groups.insert(0, rest)
+        whole = ",".join(groups) + "," + last3
+    return f"{'-' if neg else ''}₹{whole}.{dec}"
+
+
+def _inr_short(value: float | None) -> str:
+    """Compact crore/lakh label for readability."""
+    if value is None:
+        return ""
+    if abs(value) >= 1e7:
+        return f"₹{value / 1e7:.2f} Cr"
+    if abs(value) >= 1e5:
+        return f"₹{value / 1e5:.2f} L"
+    return _format_inr(value)
+
+
+def inr_block(value_usd: float | None, invested_usd: float | None) -> dict:
+    """Convert a portfolio's USD totals to INR and estimate after-tax withdrawal.
+
+    Tax is applied only to positive gains, at the LTCG effective rate. Uses the
+    current FX rate for both value and gains (a simplification — actual Indian
+    tax uses INR gains at buy/sell-date rates).
+    """
+    fx = prices.get_fx("USDINR=X")
+    rate = fx.price if fx else None
+    value_usd = value_usd or 0.0
+    invested_usd = invested_usd or 0.0
+    gain_usd = value_usd - invested_usd
+
+    if rate is None:
+        return {"available": False, "rate": None}
+
+    value_inr = value_usd * rate
+    gain_inr = gain_usd * rate
+    tax_inr = gain_inr * EFFECTIVE_TAX if gain_inr > 0 else 0.0
+    after_tax_inr = value_inr - tax_inr
+
+    return {
+        "available": True,
+        "rate": rate,
+        "value_inr": value_inr,
+        "value_fmt": _format_inr(value_inr),
+        "value_short": _inr_short(value_inr),
+        "gain_inr": gain_inr,
+        "tax_inr": tax_inr,
+        "tax_fmt": _format_inr(tax_inr),
+        "after_tax_inr": after_tax_inr,
+        "after_tax_fmt": _format_inr(after_tax_inr),
+        "after_tax_short": _inr_short(after_tax_inr),
+        "tax_label": TAX_LABEL,
+    }
+
 app = Flask(__name__)
 app.config["LIVE_PRICES"] = True  # override current prices with live Yahoo quotes
 
@@ -175,6 +249,7 @@ def load_portfolio(portfolio: dict) -> dict:
         "exists": os.path.exists(path),
         "has_price_change": any(r["price_change_pct"] is not None for r in rows),
         "prices": price_meta,
+        "inr": inr_block(summary["value"], summary["invested"]),
     }
 
 
@@ -251,6 +326,7 @@ def build_combined() -> dict:
         "has_price_change": any(r["price_change_pct"] is not None for r in rows),
         "multi_owner": any(len(set(m["owners"])) > 1 for m in merged.values()),
         "prices": price_meta,
+        "inr": inr_block(grand["value"], grand["invested"]),
     }
 
 
