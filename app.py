@@ -1,15 +1,15 @@
-"""Flask dashboard for the Vested portfolio tracker.
+"""Flask dashboard for Vested portfolios.
 
-Reuses portfolio.py to load holdings from a Vested CSV export, computes
-portfolio totals and allocation, and renders a Wisdom-Hatch-style dashboard.
+Serves multiple named portfolios as tabs plus a combined "My Dashboard"
+household view. Each portfolio is backed by a Vested holdings CSV; the
+importer (portfolio.py) is shared with the CLI.
 
 Run:
     pip install flask
-    python app.py                       # uses sample_vested_holdings.csv
-    python app.py --csv my_export.csv   # your own export
+    python app.py                 # http://127.0.0.1:5000
     python app.py --port 8000
 
-Then open http://127.0.0.1:5000
+Tabs are configured in PORTFOLIOS below — point each at a CSV export.
 """
 
 from __future__ import annotations
@@ -17,12 +17,20 @@ from __future__ import annotations
 import argparse
 import os
 
-from flask import Flask, jsonify, render_template
+from flask import Flask, jsonify, redirect, render_template, url_for
 
 from portfolio import Holding, load_holdings, summarize
 
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# Each tab: a slug (URL), a display label, and the CSV backing it.
+PORTFOLIOS = [
+    {"slug": "me", "label": "My Portfolio", "csv": "Vested_Holdings.csv"},
+    {"slug": "wife", "label": "My Wife Portfolio", "csv": "Wife_Holdings.csv"},
+]
+COMBINED = {"slug": "dashboard", "label": "My Dashboard"}
+
 # Categorical palette (light mode) from the data-viz reference palette.
-# Assigned in fixed order to the largest holdings; the rest fold into "Other".
 SERIES_COLORS = [
     "#2a78d6", "#1baf7a", "#eda100", "#008300",
     "#4a3aa7", "#e34948", "#e87ba4", "#eb6834",
@@ -31,8 +39,28 @@ OTHER_COLOR = "#898781"
 MAX_SLICES = 8
 
 app = Flask(__name__)
-# CSV path is injected at startup via configure(); defaults to the sample.
-app.config["CSV_PATH"] = os.path.join(os.path.dirname(__file__), "sample_vested_holdings.csv")
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+
+def _csv_path(portfolio: dict) -> str:
+    return os.path.join(BASE_DIR, portfolio["csv"])
+
+
+def _find_portfolio(slug: str) -> dict | None:
+    return next((p for p in PORTFOLIOS if p["slug"] == slug), None)
+
+
+def _nav(active: str) -> list[dict]:
+    """Build the tab list shared by every page."""
+    items = [
+        {"slug": p["slug"], "label": p["label"], "href": url_for("portfolio_page", slug=p["slug"])}
+        for p in PORTFOLIOS
+    ]
+    items.append({"slug": COMBINED["slug"], "label": COMBINED["label"], "href": url_for("combined_page")})
+    return items
 
 
 def _holding_dict(h: Holding, total_value: float) -> dict:
@@ -52,23 +80,19 @@ def _holding_dict(h: Holding, total_value: float) -> dict:
     }
 
 
-def build_data() -> dict:
-    """Load the configured CSV and assemble the dashboard data structure."""
-    holdings, mapping = load_holdings(app.config["CSV_PATH"])
-    summary = summarize(holdings)
-    total_value = summary["value"] or 0.0
-
-    rows = [_holding_dict(h, total_value) for h in holdings]
-    rows.sort(key=lambda r: r["current_value"] or 0.0, reverse=True)
-
-    # Allocation donut: largest MAX_SLICES holdings by value, remainder -> Other.
-    ranked = [r for r in rows if (r["current_value"] or 0) > 0]
+def _allocation(rows: list[dict], total_value: float) -> list[dict]:
+    """Top MAX_SLICES holdings by value; the remainder folds into 'Other'."""
+    ranked = sorted(
+        [r for r in rows if (r["current_value"] or 0) > 0],
+        key=lambda r: r["current_value"],
+        reverse=True,
+    )
     allocation = []
     for i, r in enumerate(ranked[:MAX_SLICES]):
         allocation.append({
             "label": r["symbol"],
             "value": r["current_value"],
-            "pct": r["weight"],
+            "pct": (r["current_value"] / total_value * 100.0) if total_value else None,
             "color": SERIES_COLORS[i],
         })
     rest = ranked[MAX_SLICES:]
@@ -80,48 +104,159 @@ def build_data() -> dict:
             "pct": (rest_value / total_value * 100.0) if total_value else None,
             "color": OTHER_COLOR,
         })
+    return allocation
+
+
+def load_portfolio(portfolio: dict) -> dict:
+    """Load one portfolio's CSV into the dashboard data structure.
+
+    Missing file or no rows yields an empty (but valid) structure so the tab
+    still renders with an empty state instead of erroring.
+    """
+    path = _csv_path(portfolio)
+    holdings: list[Holding] = []
+    mapping: dict[str, str] = {}
+    if os.path.exists(path):
+        holdings, mapping = load_holdings(path)
+
+    summary = summarize(holdings)
+    total_value = summary["value"] or 0.0
+    rows = [_holding_dict(h, total_value) for h in holdings]
+    rows.sort(key=lambda r: r["current_value"] or 0.0, reverse=True)
 
     return {
+        "slug": portfolio["slug"],
+        "label": portfolio["label"],
         "summary": summary,
         "holdings": rows,
-        "allocation": allocation,
+        "allocation": _allocation(rows, total_value),
         "detected_columns": mapping,
-        "source": os.path.basename(app.config["CSV_PATH"]),
+        "source": portfolio["csv"],
+        "exists": os.path.exists(path),
         "has_price_change": any(r["price_change_pct"] is not None for r in rows),
     }
 
 
+def build_combined() -> dict:
+    """Merge every configured portfolio into a household view.
+
+    Holdings sharing a ticker are consolidated (summed shares/cost/value).
+    """
+    parts = [load_portfolio(p) for p in PORTFOLIOS]
+    funded = [p for p in parts if p["summary"]["count"] > 0]
+
+    grand = {
+        "invested": sum(p["summary"]["invested"] or 0.0 for p in parts),
+        "value": sum(p["summary"]["value"] or 0.0 for p in parts),
+        "count": sum(p["summary"]["count"] for p in parts),
+    }
+    grand["unrealised_pnl"] = grand["value"] - grand["invested"]
+    grand["unrealised_pnl_pct"] = (
+        grand["unrealised_pnl"] / grand["invested"] * 100.0 if grand["invested"] else None
+    )
+
+    # Consolidate holdings by ticker across all portfolios.
+    merged: dict[str, dict] = {}
+    for p in parts:
+        for r in p["holdings"]:
+            m = merged.setdefault(r["symbol"], {
+                "symbol": r["symbol"], "name": r["name"],
+                "quantity": 0.0, "invested": 0.0, "current_value": 0.0,
+                "current_price": r["current_price"], "price_change_pct": r["price_change_pct"],
+                "owners": [],
+            })
+            m["quantity"] += r["quantity"] or 0.0
+            m["invested"] += r["invested"] or 0.0
+            m["current_value"] += r["current_value"] or 0.0
+            m["owners"].append(p["label"])
+
+    total_value = grand["value"]
+    rows = []
+    for m in merged.values():
+        invested = m["invested"] or None
+        value = m["current_value"] or None
+        pnl = (value - invested) if (value is not None and invested is not None) else None
+        rows.append({
+            "symbol": m["symbol"],
+            "name": m["name"],
+            "quantity": m["quantity"],
+            "avg_cost": (invested / m["quantity"]) if (invested and m["quantity"]) else None,
+            "current_price": m["current_price"],
+            "invested": invested,
+            "current_value": value,
+            "pnl": pnl,
+            "pnl_pct": (pnl / invested * 100.0) if (pnl is not None and invested) else None,
+            "weight": (value / total_value * 100.0) if (value and total_value) else None,
+            "price_change_pct": m["price_change_pct"],
+            "owners": ", ".join(sorted(set(m["owners"]))),
+        })
+    rows.sort(key=lambda r: r["current_value"] or 0.0, reverse=True)
+
+    return {
+        "grand": grand,
+        "parts": parts,
+        "funded_count": len(funded),
+        "holdings": rows,
+        "allocation": _allocation(rows, total_value),
+        "has_price_change": any(r["price_change_pct"] is not None for r in rows),
+        "multi_owner": any(len(set(m["owners"])) > 1 for m in merged.values()),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Routes
+# --------------------------------------------------------------------------- #
+
 @app.route("/")
 def index():
-    try:
-        data = build_data()
-    except (FileNotFoundError, ValueError) as exc:
-        return render_template("error.html", message=str(exc)), 400
-    return render_template("dashboard.html", **data)
+    return redirect(url_for("portfolio_page", slug=PORTFOLIOS[0]["slug"]))
 
 
-@app.route("/api/portfolio")
-def api_portfolio():
+@app.route("/p/<slug>")
+def portfolio_page(slug: str):
+    portfolio = _find_portfolio(slug)
+    if portfolio is None:
+        return render_template("error.html", message=f"Unknown portfolio: {slug}", nav=_nav("")), 404
     try:
-        return jsonify(build_data())
-    except (FileNotFoundError, ValueError) as exc:
+        data = load_portfolio(portfolio)
+    except ValueError as exc:
+        return render_template("error.html", message=str(exc), nav=_nav(slug)), 400
+    return render_template("dashboard.html", nav=_nav(slug), active=slug, **data)
+
+
+@app.route("/dashboard")
+def combined_page():
+    data = build_combined()
+    return render_template("combined.html", nav=_nav(COMBINED["slug"]), active=COMBINED["slug"], **data)
+
+
+@app.route("/api/portfolio/<slug>")
+def api_portfolio(slug: str):
+    portfolio = _find_portfolio(slug)
+    if portfolio is None:
+        return jsonify({"error": f"Unknown portfolio: {slug}"}), 404
+    try:
+        return jsonify(load_portfolio(portfolio))
+    except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
 
-def configure(csv_path: str) -> None:
-    app.config["CSV_PATH"] = os.path.abspath(csv_path)
+@app.route("/api/dashboard")
+def api_dashboard():
+    return jsonify(build_combined())
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the portfolio dashboard.")
-    parser.add_argument("--csv", default=app.config["CSV_PATH"], help="Path to the Vested holdings CSV.")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--debug", action="store_true")
     args = parser.parse_args()
 
-    configure(args.csv)
-    print(f"Serving portfolio from {app.config['CSV_PATH']}")
+    print("Portfolios:")
+    for p in PORTFOLIOS:
+        exists = "ok" if os.path.exists(_csv_path(p)) else "missing"
+        print(f"  {p['label']:20s} -> {p['csv']} ({exists})")
     print(f"Open http://{args.host}:{args.port}")
     app.run(host=args.host, port=args.port, debug=args.debug)
 

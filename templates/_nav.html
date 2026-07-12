@@ -1,0 +1,8 @@
+<header class="topbar">
+  <div class="brand">📈 Portfolio</div>
+  <nav class="tabs">
+    {% for t in nav %}
+      <a class="tab {% if t.slug == active %}active{% endif %}" href="{{ t.href }}">{{ t.label }}</a>
+    {% endfor %}
+  </nav>
+</header>

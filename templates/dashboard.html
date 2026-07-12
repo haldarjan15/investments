@@ -1,42 +1,41 @@
 <!DOCTYPE html>
 <html lang="en">
+{% import '_macros.html' as m %}
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>My Portfolio</title>
+  <title>{{ label }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}" />
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">📈 My Portfolio</div>
-    <div class="source">source: {{ source }}</div>
-  </header>
+  {% include '_nav.html' %}
 
   <main class="container">
-    {% macro money(v) -%}
-      {%- if v is none -%}–{%- else -%}${{ "{:,.2f}".format(v) }}{%- endif -%}
-    {%- endmacro %}
-    {% macro pct(v) -%}
-      {%- if v is none -%}–{%- else -%}{{ "{:+.2f}".format(v) }}%{%- endif -%}
-    {%- endmacro %}
-    {% macro sign_class(v) -%}
-      {%- if v is none -%}{%- elif v >= 0 -%}pos{%- else -%}neg{%- endif -%}
-    {%- endmacro %}
+    <h1 class="page-title">{{ label }}</h1>
+
+    {% if summary.count == 0 %}
+    <section class="panel empty">
+      <h2>No holdings yet</h2>
+      <p>This portfolio is backed by <code>{{ source }}</code>{% if not exists %} (file not found){% endif %}.</p>
+      <p>Add a Vested holdings export there — send me the PDF and I'll convert it, or drop a CSV with columns like
+        <code>Name, Ticker, Total Shares Held, Current Price, Average Cost, Total Amount Invested</code>.</p>
+    </section>
+    {% else %}
 
     <!-- KPI cards -->
     <section class="cards">
       <div class="card">
         <div class="card-label">INVESTED</div>
-        <div class="card-value">{{ money(summary.invested) }}</div>
+        <div class="card-value">{{ m.money(summary.invested) }}</div>
       </div>
       <div class="card">
         <div class="card-label">CURRENT</div>
-        <div class="card-value">{{ money(summary.value) }}</div>
+        <div class="card-value">{{ m.money(summary.value) }}</div>
       </div>
       <div class="card">
         <div class="card-label">UNREALISED P&amp;L</div>
-        <div class="card-value {{ sign_class(summary.unrealised_pnl) }}">{{ money(summary.unrealised_pnl) }}</div>
-        <div class="card-sub {{ sign_class(summary.unrealised_pnl_pct) }}">{{ pct(summary.unrealised_pnl_pct) }}</div>
+        <div class="card-value {{ m.sign(summary.unrealised_pnl) }}">{{ m.money(summary.unrealised_pnl) }}</div>
+        <div class="card-sub {{ m.sign(summary.unrealised_pnl_pct) }}">{{ m.pct(summary.unrealised_pnl_pct) }}</div>
       </div>
       <div class="card">
         <div class="card-label">HOLDINGS</div>
@@ -48,9 +47,7 @@
     <section class="panel">
       <h2>Allocation</h2>
       <div class="allocation">
-        <div class="donut-wrap">
-          <canvas id="donut" width="260" height="260"></canvas>
-        </div>
+        <div class="donut-wrap"><canvas id="donut" width="260" height="260"></canvas></div>
         <ul class="legend" id="legend"></ul>
       </div>
     </section>
@@ -84,15 +81,13 @@
                 {% if h.name and h.name != h.symbol %}<span class="nm">{{ h.name }}</span>{% endif %}
               </td>
               <td>{{ "{:g}".format(h.quantity) }}</td>
-              <td>{{ money(h.avg_cost) }}</td>
-              <td>{{ money(h.current_price) }}</td>
-              <td>{{ money(h.invested) }}</td>
-              <td>{{ money(h.current_value) }}</td>
-              <td class="{{ sign_class(h.pnl_pct) }}">{{ pct(h.pnl_pct) }}</td>
+              <td>{{ m.money(h.avg_cost) }}</td>
+              <td>{{ m.money(h.current_price) }}</td>
+              <td>{{ m.money(h.invested) }}</td>
+              <td>{{ m.money(h.current_value) }}</td>
+              <td class="{{ m.sign(h.pnl_pct) }}">{{ m.pct(h.pnl_pct) }}</td>
               <td>{{ "{:.2f}".format(h.weight) if h.weight is not none else "–" }}%</td>
-              {% if has_price_change %}
-              <td class="{{ sign_class(h.price_change_pct) }}">{{ pct(h.price_change_pct) }}</td>
-              {% endif %}
+              {% if has_price_change %}<td class="{{ m.sign(h.price_change_pct) }}">{{ m.pct(h.price_change_pct) }}</td>{% endif %}
             </tr>
             {% endfor %}
           </tbody>
@@ -101,9 +96,10 @@
     </section>
 
     <footer class="foot">
-      Detected columns:
-      {% for k, v in detected_columns.items() %}<code>{{ k }}→{{ v }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
+      Source <code>{{ source }}</code> · detected:
+      {% for k, v in detected_columns.items() %}<code>{{ k }}→{{ v }}</code>{% if not loop.last %} {% endif %}{% endfor %}
     </footer>
+    {% endif %}
   </main>
 
   <script>window.__ALLOCATION__ = {{ allocation|tojson }};</script>

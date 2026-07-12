@@ -1,0 +1,11 @@
+{% macro money(v) -%}
+  {%- if v is none -%}–{%- else -%}${{ "{:,.2f}".format(v) }}{%- endif -%}
+{%- endmacro %}
+
+{% macro pct(v) -%}
+  {%- if v is none -%}–{%- else -%}{{ "{:+.2f}".format(v) }}%{%- endif -%}
+{%- endmacro %}
+
+{% macro sign(v) -%}
+  {%- if v is none -%}{%- elif v >= 0 -%}pos{%- else -%}neg{%- endif -%}
+{%- endmacro %}

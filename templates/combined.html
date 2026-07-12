@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+{% import '_macros.html' as m %}
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>My Dashboard</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}" />
+</head>
+<body>
+  {% include '_nav.html' %}
+
+  <main class="container">
+    <h1 class="page-title">My Dashboard <span class="subtle">household — {{ funded_count }} funded portfolio{{ '' if funded_count == 1 else 's' }}</span></h1>
+
+    {% if grand.count == 0 %}
+    <section class="panel empty">
+      <h2>Nothing to show yet</h2>
+      <p>Add holdings to any portfolio tab and the household totals appear here.</p>
+    </section>
+    {% else %}
+
+    <!-- Grand totals -->
+    <section class="cards">
+      <div class="card">
+        <div class="card-label">TOTAL INVESTED</div>
+        <div class="card-value">{{ m.money(grand.invested) }}</div>
+      </div>
+      <div class="card">
+        <div class="card-label">TOTAL CURRENT</div>
+        <div class="card-value">{{ m.money(grand.value) }}</div>
+      </div>
+      <div class="card">
+        <div class="card-label">TOTAL UNREALISED P&amp;L</div>
+        <div class="card-value {{ m.sign(grand.unrealised_pnl) }}">{{ m.money(grand.unrealised_pnl) }}</div>
+        <div class="card-sub {{ m.sign(grand.unrealised_pnl_pct) }}">{{ m.pct(grand.unrealised_pnl_pct) }}</div>
+      </div>
+      <div class="card">
+        <div class="card-label">TOTAL HOLDINGS</div>
+        <div class="card-value">{{ grand.count }}</div>
+      </div>
+    </section>
+
+    <!-- Per-portfolio breakdown -->
+    <section class="panel">
+      <h2>By portfolio</h2>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th class="left">PORTFOLIO</th>
+              <th>HOLDINGS</th>
+              <th>INVESTED</th>
+              <th>CURRENT</th>
+              <th>UNREALISED P&amp;L</th>
+              <th>RETURN</th>
+              <th>% OF TOTAL</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for p in parts %}
+            <tr>
+              <td class="left"><a class="sym" href="{{ url_for('portfolio_page', slug=p.slug) }}">{{ p.label }}</a></td>
+              <td>{{ p.summary.count }}</td>
+              <td>{{ m.money(p.summary.invested) }}</td>
+              <td>{{ m.money(p.summary.value) }}</td>
+              <td class="{{ m.sign(p.summary.unrealised_pnl) }}">{{ m.money(p.summary.unrealised_pnl) }}</td>
+              <td class="{{ m.sign(p.summary.unrealised_pnl_pct) }}">{{ m.pct(p.summary.unrealised_pnl_pct) }}</td>
+              <td>{{ "{:.1f}".format((p.summary.value or 0) / grand.value * 100) if grand.value else "–" }}%</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Combined allocation -->
+    <section class="panel">
+      <h2>Combined allocation</h2>
+      <div class="allocation">
+        <div class="donut-wrap"><canvas id="donut" width="260" height="260"></canvas></div>
+        <ul class="legend" id="legend"></ul>
+      </div>
+    </section>
+
+    <!-- Consolidated holdings (merged by ticker) -->
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Consolidated holdings</h2>
+        <input type="search" id="search" placeholder="Search holdings…" />
+      </div>
+      <div class="table-scroll">
+        <table id="holdings">
+          <thead>
+            <tr>
+              <th class="left">NAME</th>
+              {% if multi_owner %}<th class="left">HELD BY</th>{% endif %}
+              <th>QTY</th>
+              <th>AVG BUY PRICE</th>
+              <th>LTP</th>
+              <th>BUY VALUE</th>
+              <th>PRESENT VALUE</th>
+              <th>P&amp;L (%)</th>
+              <th>ALLOCATION (%)</th>
+              {% if has_price_change %}<th>PRICE CH.</th>{% endif %}
+            </tr>
+          </thead>
+          <tbody>
+            {% for h in holdings %}
+            <tr>
+              <td class="left">
+                <span class="sym">{{ h.symbol }}</span>
+                {% if h.name and h.name != h.symbol %}<span class="nm">{{ h.name }}</span>{% endif %}
+              </td>
+              {% if multi_owner %}<td class="left nm">{{ h.owners }}</td>{% endif %}
+              <td>{{ "{:g}".format(h.quantity) }}</td>
+              <td>{{ m.money(h.avg_cost) }}</td>
+              <td>{{ m.money(h.current_price) }}</td>
+              <td>{{ m.money(h.invested) }}</td>
+              <td>{{ m.money(h.current_value) }}</td>
+              <td class="{{ m.sign(h.pnl_pct) }}">{{ m.pct(h.pnl_pct) }}</td>
+              <td>{{ "{:.2f}".format(h.weight) if h.weight is not none else "–" }}%</td>
+              {% if has_price_change %}<td class="{{ m.sign(h.price_change_pct) }}">{{ m.pct(h.price_change_pct) }}</td>{% endif %}
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% endif %}
+  </main>
+
+  <script>window.__ALLOCATION__ = {{ allocation|tojson }};</script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="{{ url_for('static', filename='dashboard.js') }}"></script>
+</body>
+</html>
