@@ -1,8 +1,13 @@
 <header class="topbar">
-  <div class="brand">📈 Portfolio</div>
-  <nav class="tabs">
-    {% for t in nav %}
-      <a class="tab {% if t.slug == active %}active{% endif %}" href="{{ t.href }}">{{ t.label }}</a>
-    {% endfor %}
-  </nav>
+  <div class="topbar-inner">
+    <a class="brand" href="{{ url_for('index') }}">
+      <span class="brand-mark">₹</span>
+      <span class="brand-name">Portfolio</span>
+    </a>
+    <nav class="tabs">
+      {% for t in nav %}
+        <a class="tab {% if t.slug == active %}active{% endif %}" href="{{ t.href }}">{{ t.label }}</a>
+      {% endfor %}
+    </nav>
+  </div>
 </header>

@@ -6,7 +6,10 @@
   // --- Donut chart -----------------------------------------------------------
   const canvas = document.getElementById("donut");
   if (canvas && alloc.length && window.Chart) {
-    const surface = getComputedStyle(document.body).backgroundColor;
+    // Segment gaps should match the card surface the donut sits on, not the page.
+    const surface =
+      getComputedStyle(document.documentElement).getPropertyValue("--surface").trim() ||
+      getComputedStyle(document.body).backgroundColor;
     new Chart(canvas.getContext("2d"), {
       type: "doughnut",
       data: {
@@ -17,12 +20,12 @@
             backgroundColor: alloc.map((a) => a.color),
             borderColor: surface,
             borderWidth: 2, // 2px surface gap between segments (mark spec)
-            hoverOffset: 4,
+            hoverOffset: 6,
           },
         ],
       },
       options: {
-        cutout: "62%",
+        cutout: "68%",
         plugins: {
           legend: { display: false }, // custom legend below carries identity + %
           tooltip: {
