@@ -286,6 +286,23 @@ body {
 .legend .lg-sym { color: var(--text-primary); font-weight: 600; }
 .legend .lg-pct { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text-primary); }
 
+/* ---------- Asset-class groups ---------- */
+.group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin: 22px 0 10px;
+  flex-wrap: wrap;
+}
+.group-head:first-of-type { margin-top: 6px; }
+.group-title {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.group-meta { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+
 /* ---------- Tables ---------- */
 .table-scroll {
   overflow: auto;
@@ -293,6 +310,16 @@ body {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
 }
+tfoot tr.subtotal td {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface-2);
+  border-top: 1px solid var(--border);
+  border-bottom: none;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+tfoot tr.subtotal td.left { color: var(--muted); text-transform: uppercase; font-size: 11px; letter-spacing: 0.05em; }
 table { width: 100%; border-collapse: collapse; font-size: 13px; }
 thead th {
   position: sticky;

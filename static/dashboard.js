@@ -60,11 +60,14 @@
       .join("");
   }
 
-  // --- Holdings search -------------------------------------------------------
+  // --- Holdings search (works across grouped tables too) ---------------------
   const search = document.getElementById("search");
-  const table = document.getElementById("holdings");
-  if (search && table) {
-    const rows = Array.from(table.tBodies[0].rows);
+  const tables = document.querySelectorAll("table.holdings-table");
+  if (search && tables.length) {
+    const rows = [];
+    tables.forEach((t) => {
+      if (t.tBodies[0]) rows.push(...t.tBodies[0].rows);
+    });
     search.addEventListener("input", () => {
       const q = search.value.trim().toLowerCase();
       for (const row of rows) {

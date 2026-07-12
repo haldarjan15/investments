@@ -57,6 +57,7 @@ COLUMN_ALIASES: dict[str, list[str]] = {
         "change pct", "1d change pct", "todays change pct", "price ch", "price chg",
     ],
     "prev_close": ["prev close", "previous close", "prior close", "last close"],
+    "asset_class": ["type", "asset class", "asset type", "instrument type", "segment", "category", "product"],
 }
 
 
@@ -124,6 +125,7 @@ class Holding:
     name: str | None = None
     price_change_pct: float | None = None
     prev_close: float | None = None
+    asset_class: str | None = None
 
     def resolve(self) -> None:
         """Fill in invested / current_value from price * quantity when missing."""
@@ -199,6 +201,7 @@ def load_holdings(path: str) -> tuple[list[Holding], dict[str, str]]:
                 name=name,
                 price_change_pct=parse_number(row.get(mapping.get("price_change_pct", ""))),
                 prev_close=parse_number(row.get(mapping.get("prev_close", ""))),
+                asset_class=(row.get(mapping.get("asset_class", "")) or "").strip() or None,
             )
             holding.resolve()
             holdings.append(holding)

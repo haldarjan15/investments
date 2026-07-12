@@ -224,7 +224,50 @@ def _holding_dict(h: Holding, total_value: float, currency: str = "USD") -> dict
         "price_change_pct": h.price_change_pct,
         "is_m7": is_m7(h.symbol),
         "currency": currency,
+        "asset_class": h.asset_class,
     }
+
+
+# Ordered display buckets for separating stocks from mutual funds/ETFs.
+_GROUP_ORDER = ["Stocks", "ETFs", "Mutual Funds", "Other"]
+
+
+def _asset_group(asset_class: str | None) -> str:
+    s = (asset_class or "").lower()
+    if "mutual" in s or "fund" in s or s == "mf":
+        return "Mutual Funds"
+    if "etf" in s:
+        return "ETFs"
+    if not asset_class or "stock" in s or "equity" in s or "share" in s:
+        return "Stocks"
+    return "Other"
+
+
+def _group_holdings(rows: list[dict], total_value: float) -> list[dict]:
+    """Split holdings into ordered asset-class sections, each with a subtotal."""
+    buckets: dict[str, list[dict]] = {}
+    for r in rows:
+        buckets.setdefault(_asset_group(r.get("asset_class")), []).append(r)
+
+    ordered = [g for g in _GROUP_ORDER if g in buckets]
+    ordered += [g for g in buckets if g not in _GROUP_ORDER]
+
+    groups = []
+    for name in ordered:
+        hs = buckets[name]
+        inv = sum(h["invested"] or 0.0 for h in hs)
+        val = sum(h["current_value"] or 0.0 for h in hs)
+        pnl = val - inv
+        groups.append({
+            "name": name,
+            "holdings": hs,
+            "invested": inv,
+            "value": val,
+            "pnl": pnl,
+            "pnl_pct": (pnl / inv * 100.0) if inv else None,
+            "weight": (val / total_value * 100.0) if total_value else None,
+        })
+    return groups
 
 
 def _allocation(rows: list[dict], total_value: float) -> list[dict]:
@@ -274,6 +317,8 @@ def load_portfolio(portfolio: dict) -> dict:
     rows = [_holding_dict(h, total_value, currency) for h in holdings]
     rows.sort(key=lambda r: r["current_value"] or 0.0, reverse=True)
 
+    groups = _group_holdings(rows, total_value)
+
     return {
         "slug": portfolio["slug"],
         "label": portfolio["label"],
@@ -281,6 +326,8 @@ def load_portfolio(portfolio: dict) -> dict:
         "broker": portfolio.get("broker", ""),
         "summary": summary,
         "holdings": rows,
+        "groups": groups,
+        "grouped": len(groups) > 1,
         "allocation": _allocation(rows, total_value),
         "detected_columns": mapping,
         "source": portfolio["csv"],
