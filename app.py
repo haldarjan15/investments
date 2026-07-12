@@ -29,6 +29,7 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # the CSV is denominated in. Live US quotes are only fetched for USD portfolios.
 PORTFOLIOS = [
     {"slug": "me", "label": "My Portfolio", "csv": "Vested_Holdings.csv", "currency": "USD", "broker": "Vested"},
+    {"slug": "amit-india", "label": "Amit's India Portfolio", "csv": "Amit_India_Holdings.csv", "currency": "INR", "broker": "Zerodha Kite"},
     {"slug": "wife", "label": "Sanchayeeta's US Portfolio", "csv": "Wife_Holdings.csv", "currency": "USD", "broker": "Vested"},
     {"slug": "wife-kite", "label": "Sanchayeeta's India Portfolio", "csv": "Wife_Kite_Holdings.csv", "currency": "INR", "broker": "Zerodha Kite"},
 ]
