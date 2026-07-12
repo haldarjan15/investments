@@ -20,6 +20,12 @@
     </section>
     {% else %}
 
+    {% if prices.live %}
+    <div class="pricebar live"><span class="dot-live"></span>Live prices via Yahoo · updated {{ prices.as_of }} · {{ prices.live_count }}/{{ prices.total }} live</div>
+    {% else %}
+    <div class="pricebar stale">Showing CSV snapshot prices — live quotes unavailable.</div>
+    {% endif %}
+
     <!-- Grand totals -->
     <section class="cards">
       <div class="card">

@@ -3,3 +3,5 @@
 # The CLI (cli.py / portfolio.py) is pure standard library — nothing required.
 # The web dashboard (app.py) needs Flask:
 flask>=3.0
+# Live current prices (Yahoo) — optional; app falls back to CSV snapshot without it:
+yfinance>=0.2

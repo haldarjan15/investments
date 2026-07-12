@@ -16,9 +16,11 @@ from __future__ import annotations
 
 import argparse
 import os
+from datetime import datetime
 
 from flask import Flask, jsonify, redirect, render_template, url_for
 
+import prices
 from portfolio import Holding, load_holdings, summarize
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -46,6 +48,34 @@ def is_m7(symbol: str) -> bool:
     return symbol.strip().upper() in M7_TICKERS
 
 app = Flask(__name__)
+app.config["LIVE_PRICES"] = True  # override current prices with live Yahoo quotes
+
+
+def apply_live_prices(holdings: list[Holding]) -> dict:
+    """Overlay live quotes on holdings, keeping CSV quantity/avg cost.
+
+    Returns freshness metadata for the page banner. On any failure or when
+    disabled, holdings keep their CSV snapshot values.
+    """
+    meta = {"live": False, "as_of": None, "live_count": 0, "total": len(holdings)}
+    if not app.config["LIVE_PRICES"] or not holdings:
+        return meta
+
+    quotes = prices.get_quotes([h.symbol for h in holdings])
+    for h in holdings:
+        q = quotes.get(h.symbol.strip().upper())
+        if not q:
+            continue
+        h.current_price = q.price
+        h.current_value = h.quantity * q.price
+        if q.change_pct is not None:
+            h.price_change_pct = q.change_pct
+        meta["live_count"] += 1
+
+    ts = prices.newest_fetch_time([h.symbol for h in holdings])
+    meta["live"] = meta["live_count"] > 0
+    meta["as_of"] = datetime.fromtimestamp(ts).strftime("%d %b %Y, %H:%M") if ts else None
+    return meta
 
 
 # --------------------------------------------------------------------------- #
@@ -127,6 +157,8 @@ def load_portfolio(portfolio: dict) -> dict:
     if os.path.exists(path):
         holdings, mapping = load_holdings(path)
 
+    price_meta = apply_live_prices(holdings)
+
     summary = summarize(holdings)
     total_value = summary["value"] or 0.0
     rows = [_holding_dict(h, total_value) for h in holdings]
@@ -142,6 +174,7 @@ def load_portfolio(portfolio: dict) -> dict:
         "source": portfolio["csv"],
         "exists": os.path.exists(path),
         "has_price_change": any(r["price_change_pct"] is not None for r in rows),
+        "prices": price_meta,
     }
 
 
@@ -201,6 +234,14 @@ def build_combined() -> dict:
         })
     rows.sort(key=lambda r: r["current_value"] or 0.0, reverse=True)
 
+    as_of = [p["prices"]["as_of"] for p in parts if p["prices"]["as_of"]]
+    price_meta = {
+        "live": any(p["prices"]["live"] for p in parts),
+        "as_of": max(as_of) if as_of else None,
+        "live_count": sum(p["prices"]["live_count"] for p in parts),
+        "total": sum(p["prices"]["total"] for p in parts),
+    }
+
     return {
         "grand": grand,
         "parts": parts,
@@ -209,6 +250,7 @@ def build_combined() -> dict:
         "allocation": _allocation(rows, total_value),
         "has_price_change": any(r["price_change_pct"] is not None for r in rows),
         "multi_owner": any(len(set(m["owners"])) > 1 for m in merged.values()),
+        "prices": price_meta,
     }
 
 
@@ -260,8 +302,11 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--no-live", action="store_true", help="Use CSV snapshot prices, don't fetch live quotes.")
     args = parser.parse_args()
 
+    app.config["LIVE_PRICES"] = not args.no_live
+    print(f"Live prices: {'on (Yahoo)' if app.config['LIVE_PRICES'] else 'off (CSV snapshot)'}")
     print("Portfolios:")
     for p in PORTFOLIOS:
         exists = "ok" if os.path.exists(_csv_path(p)) else "missing"
