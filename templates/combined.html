@@ -4,29 +4,35 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>My Dashboard</title>
+  <title>{{ label }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}" />
 </head>
 <body>
   {% include '_nav.html' %}
 
   <main class="container">
-    <h1 class="page-title">My Dashboard <span class="subtle">household · {{ funded_count }} funded · all values in ₹</span></h1>
+    <h1 class="page-title">{{ label }} <span class="subtle">household · {{ funded_count }} funded · values in {{ '₹' if currency == 'INR' else '$' }}</span></h1>
 
     {% if grand.count == 0 %}
     <section class="panel empty">
       <h2>Nothing to show yet</h2>
-      <p>Add holdings to any portfolio tab and the household totals appear here.</p>
+      <p>Add holdings to any portfolio tab and the totals appear here.</p>
     </section>
     {% else %}
 
+    {% if has_conversion %}
     <div class="pricebar {{ 'live' if prices.live else 'stale' }}">
       {% if prices.live %}<span class="dot-live"></span>{% endif %}
-      USD holdings converted at ₹{{ "%.2f"|format(fx_rate) }}/${% if not fx_live %} (approx){% endif %}
+      {{ 'USD' if currency == 'INR' else 'INR' }} holdings converted at ₹{{ "%.2f"|format(fx_rate) }}/${% if not fx_live %} (approx){% endif %}
       {% if prices.live %} · {{ prices.live_count }}/{{ prices.total }} live quotes{% endif %}
     </div>
+    {% elif prices.live %}
+    <div class="pricebar live"><span class="dot-live"></span>Live prices via Yahoo · updated {{ prices.as_of }} · {{ prices.live_count }}/{{ prices.total }} live</div>
+    {% else %}
+    <div class="pricebar stale">Snapshot prices from broker statements (last close).</div>
+    {% endif %}
 
-    <!-- Grand totals (INR) -->
+    <!-- Grand totals -->
     <section class="cards">
       <div class="card">
         <div class="card-label">TOTAL INVESTED</div>
@@ -45,16 +51,23 @@
         <div class="card-label">TOTAL HOLDINGS</div>
         <div class="card-value">{{ grand.count }}</div>
       </div>
+      {% if inr.converted %}
+      <div class="card accent-inr">
+        <div class="card-label">TOTAL CURRENT (INR)</div>
+        <div class="card-value">{{ inr.value_fmt }}</div>
+        <div class="card-note">{{ inr.value_short }} · @ ₹{{ "%.2f"|format(inr.rate) }}/${% if not inr.rate_live %} (approx){% endif %}</div>
+      </div>
+      {% endif %}
       {% if inr.available %}
       <div class="card accent-inr">
-        <div class="card-label">AFTER-TAX VALUE (INR)</div>
+        <div class="card-label">AFTER-TAX {{ 'WITHDRAWAL' if inr.converted else 'VALUE' }} (INR)</div>
         <div class="card-value">{{ inr.after_tax_fmt }}</div>
         <div class="card-note">less {{ inr.tax_fmt }} tax · {{ inr.tax_label }}</div>
       </div>
       {% endif %}
     </section>
 
-    <!-- Per-portfolio breakdown (INR) -->
+    <!-- Per-portfolio breakdown -->
     <section class="panel">
       <h2>By portfolio</h2>
       <div class="table-scroll">
@@ -75,12 +88,12 @@
             <tr>
               <td class="left">
                 <a class="sym" href="{{ url_for('portfolio_page', slug=p.slug) }}">{{ p.label }}</a>
-                <span class="nm">{{ p.broker }}{% if p.currency != 'INR' %} · {{ p.currency }}{% endif %}</span>
+                <span class="nm">{{ p.broker }}{% if p.currency != currency %} · {{ p.currency }}{% endif %}</span>
               </td>
               <td>{{ p.summary.count }}</td>
-              <td>{{ p.invested_inr | money(currency) }}</td>
-              <td>{{ p.value_inr | money(currency) }}</td>
-              <td class="{{ m.sign(p.pnl_inr) }}">{{ p.pnl_inr | money(currency) }}</td>
+              <td>{{ p.invested_base | money(currency) }}</td>
+              <td>{{ p.value_base | money(currency) }}</td>
+              <td class="{{ m.sign(p.pnl_base) }}">{{ p.pnl_base | money(currency) }}</td>
               <td class="{{ m.sign(p.summary.unrealised_pnl_pct) }}">{{ m.pct(p.summary.unrealised_pnl_pct) }}</td>
               <td>{{ "{:.1f}".format(p.weight_pct) if p.weight_pct is not none else "–" }}%</td>
             </tr>
@@ -99,7 +112,7 @@
       </div>
     </section>
 
-    <!-- Consolidated holdings (merged by ticker, INR) -->
+    <!-- Consolidated holdings (merged by ticker) -->
     <section class="panel">
       <div class="panel-head">
         <h2>Consolidated holdings</h2>

@@ -32,6 +32,8 @@ PORTFOLIOS = [
     {"slug": "wife", "label": "My Wife Portfolio", "csv": "Wife_Holdings.csv", "currency": "USD", "broker": "Vested"},
     {"slug": "wife-kite", "label": "My Wife Kite Portfolio", "csv": "Wife_Kite_Holdings.csv", "currency": "INR", "broker": "Zerodha Kite"},
 ]
+# Combined views: each aggregates a subset of portfolios into one base currency.
+US_DASHBOARD = {"slug": "us-dashboard", "label": "US Dashboard"}
 COMBINED = {"slug": "dashboard", "label": "My Dashboard"}
 BASE_CURRENCY = "INR"  # household totals are normalised to this
 FX_FALLBACK = 88.0     # used only if the live USD/INR rate can't be fetched
@@ -200,6 +202,7 @@ def _nav(active: str) -> list[dict]:
         {"slug": p["slug"], "label": p["label"], "href": url_for("portfolio_page", slug=p["slug"])}
         for p in PORTFOLIOS
     ]
+    items.append({"slug": US_DASHBOARD["slug"], "label": US_DASHBOARD["label"], "href": url_for("us_dashboard_page")})
     items.append({"slug": COMBINED["slug"], "label": COMBINED["label"], "href": url_for("combined_page")})
     return items
 
@@ -287,30 +290,36 @@ def load_portfolio(portfolio: dict) -> dict:
     }
 
 
-def build_combined() -> dict:
-    """Merge every portfolio into a household view, normalised to INR.
+def build_combined(portfolios: list[dict], base_currency: str, label: str) -> dict:
+    """Merge a set of portfolios into one view, normalised to `base_currency`.
 
-    USD portfolios are converted at the current USD/INR rate so that totals,
-    the allocation and the consolidated table are all in one currency. Holdings
-    sharing a ticker are consolidated (summed shares/cost/value).
+    Amounts in other currencies are converted at the current USD/INR rate so
+    that totals, allocation and the consolidated table are all in one currency.
+    Holdings sharing a ticker are consolidated (summed shares/cost/value).
     """
-    parts = [load_portfolio(p) for p in PORTFOLIOS]
+    parts = [load_portfolio(p) for p in portfolios]
     funded = [p for p in parts if p["summary"]["count"] > 0]
     rate, rate_live = usd_inr_rate()
 
-    def to_inr(amount: float | None, currency: str) -> float:
+    def to_base(amount: float | None, currency: str) -> float:
         if not amount:
             return 0.0
-        return amount * (rate if currency == "USD" else 1.0)
+        if currency == base_currency:
+            return amount
+        if currency == "USD" and base_currency == "INR":
+            return amount * rate
+        if currency == "INR" and base_currency == "USD":
+            return amount / rate
+        return amount
 
     for p in parts:
         cur = p["currency"]
-        p["value_inr"] = to_inr(p["summary"]["value"], cur)
-        p["invested_inr"] = to_inr(p["summary"]["invested"], cur)
-        p["pnl_inr"] = p["value_inr"] - p["invested_inr"]
+        p["value_base"] = to_base(p["summary"]["value"], cur)
+        p["invested_base"] = to_base(p["summary"]["invested"], cur)
+        p["pnl_base"] = p["value_base"] - p["invested_base"]
 
-    grand_invested = sum(p["invested_inr"] for p in parts)
-    grand_value = sum(p["value_inr"] for p in parts)
+    grand_invested = sum(p["invested_base"] for p in parts)
+    grand_value = sum(p["value_base"] for p in parts)
     grand = {
         "invested": grand_invested,
         "value": grand_value,
@@ -319,27 +328,27 @@ def build_combined() -> dict:
         "unrealised_pnl_pct": ((grand_value - grand_invested) / grand_invested * 100.0) if grand_invested else None,
     }
     for p in parts:
-        p["weight_pct"] = (p["value_inr"] / grand_value * 100.0) if grand_value else None
+        p["weight_pct"] = (p["value_base"] / grand_value * 100.0) if grand_value else None
 
-    # Consolidate holdings by ticker across all portfolios, values in INR.
+    # Consolidate holdings by ticker across the portfolios, values in base currency.
     merged: dict[str, dict] = {}
     for p in parts:
         cur = p["currency"]
         for r in p["holdings"]:
             m = merged.setdefault(r["symbol"], {
                 "symbol": r["symbol"], "name": r["name"], "quantity": 0.0,
-                "invested_inr": 0.0, "value_inr": 0.0,
+                "invested_base": 0.0, "value_base": 0.0,
                 "price_change_pct": r["price_change_pct"], "owners": [],
             })
             m["quantity"] += r["quantity"] or 0.0
-            m["invested_inr"] += to_inr(r["invested"], cur)
-            m["value_inr"] += to_inr(r["current_value"], cur)
+            m["invested_base"] += to_base(r["invested"], cur)
+            m["value_base"] += to_base(r["current_value"], cur)
             m["owners"].append(p["label"])
 
     rows = []
     for m in merged.values():
-        invested = m["invested_inr"] or None
-        value = m["value_inr"] or None
+        invested = m["invested_base"] or None
+        value = m["value_base"] or None
         pnl = (value - invested) if (value is not None and invested is not None) else None
         qty = m["quantity"]
         rows.append({
@@ -368,10 +377,12 @@ def build_combined() -> dict:
     }
 
     return {
+        "label": label,
         "grand": grand,
-        "currency": BASE_CURRENCY,
+        "currency": base_currency,
         "fx_rate": rate,
         "fx_live": rate_live,
+        "has_conversion": any(p["currency"] != base_currency for p in parts),
         "parts": parts,
         "funded_count": len(funded),
         "holdings": rows,
@@ -379,7 +390,7 @@ def build_combined() -> dict:
         "has_price_change": any(r["price_change_pct"] is not None for r in rows),
         "multi_owner": any(len(set(m["owners"])) > 1 for m in merged.values()),
         "prices": price_meta,
-        "inr": inr_block(grand_value, grand_invested, BASE_CURRENCY),
+        "inr": inr_block(grand_value, grand_invested, base_currency),
     }
 
 
@@ -406,8 +417,15 @@ def portfolio_page(slug: str):
 
 @app.route("/dashboard")
 def combined_page():
-    data = build_combined()
+    data = build_combined(PORTFOLIOS, BASE_CURRENCY, COMBINED["label"])
     return render_template("combined.html", nav=_nav(COMBINED["slug"]), active=COMBINED["slug"], **data)
+
+
+@app.route("/us-dashboard")
+def us_dashboard_page():
+    us = [p for p in PORTFOLIOS if p.get("currency") == "USD"]
+    data = build_combined(us, "USD", US_DASHBOARD["label"])
+    return render_template("combined.html", nav=_nav(US_DASHBOARD["slug"]), active=US_DASHBOARD["slug"], **data)
 
 
 @app.route("/api/portfolio/<slug>")
@@ -423,7 +441,13 @@ def api_portfolio(slug: str):
 
 @app.route("/api/dashboard")
 def api_dashboard():
-    return jsonify(build_combined())
+    return jsonify(build_combined(PORTFOLIOS, BASE_CURRENCY, COMBINED["label"]))
+
+
+@app.route("/api/us-dashboard")
+def api_us_dashboard():
+    us = [p for p in PORTFOLIOS if p.get("currency") == "USD"]
+    return jsonify(build_combined(us, "USD", US_DASHBOARD["label"]))
 
 
 def main() -> None:
