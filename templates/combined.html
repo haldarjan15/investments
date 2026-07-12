@@ -1,6 +1,43 @@
 <!DOCTYPE html>
 <html lang="en">
 {% import '_macros.html' as m %}
+
+{% macro cthead(mo) %}
+<thead>
+  <tr>
+    <th class="left">NAME</th>
+    {% if mo %}<th class="left">HELD BY</th>{% endif %}
+    <th>QTY</th>
+    <th>AVG BUY PRICE</th>
+    <th>LTP</th>
+    <th>BUY VALUE</th>
+    <th>PRESENT VALUE</th>
+    <th>P&amp;L (%)</th>
+    <th>ALLOCATION (%)</th>
+  </tr>
+</thead>
+{% endmacro %}
+
+{% macro crows(rows, cur, mo) %}
+  {% for h in rows %}
+  <tr class="{% if h.is_m7 %}m7{% endif %}">
+    <td class="left">
+      <span class="sym">{{ h.symbol }}</span>
+      {% if h.is_m7 %}<span class="badge-m7">M7</span>{% endif %}
+      {% if h.name and h.name != h.symbol %}<span class="nm">{{ h.name }}</span>{% endif %}
+    </td>
+    {% if mo %}<td class="left nm">{{ h.owners }}</td>{% endif %}
+    <td>{{ "{:g}".format(h.quantity) }}</td>
+    <td>{{ h.avg_cost | money(cur) }}</td>
+    <td>{{ h.current_price | money(cur) }}</td>
+    <td>{{ h.invested | money(cur) }}</td>
+    <td>{{ h.current_value | money(cur) }}</td>
+    <td class="{{ m.sign(h.pnl_pct) }}">{{ m.pct(h.pnl_pct) }}</td>
+    <td>{{ "{:.2f}".format(h.weight) if h.weight is not none else "–" }}%</td>
+  </tr>
+  {% endfor %}
+{% endmacro %}
+
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -112,48 +149,45 @@
       </div>
     </section>
 
-    <!-- Consolidated holdings (merged by ticker) -->
+    <!-- Consolidated holdings, segregated by market / asset class -->
     <section class="panel">
       <div class="panel-head">
         <h2>Consolidated holdings</h2>
         <input type="search" id="search" placeholder="Search holdings…" />
       </div>
-      <div class="table-scroll">
-        <table id="holdings" class="holdings-table">
-          <thead>
-            <tr>
-              <th class="left">NAME</th>
-              {% if multi_owner %}<th class="left">HELD BY</th>{% endif %}
-              <th>QTY</th>
-              <th>AVG BUY PRICE</th>
-              <th>LTP</th>
-              <th>BUY VALUE</th>
-              <th>PRESENT VALUE</th>
-              <th>P&amp;L (%)</th>
-              <th>ALLOCATION (%)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for h in holdings %}
-            <tr class="{% if h.is_m7 %}m7{% endif %}">
-              <td class="left">
-                <span class="sym">{{ h.symbol }}</span>
-                {% if h.is_m7 %}<span class="badge-m7">M7</span>{% endif %}
-                {% if h.name and h.name != h.symbol %}<span class="nm">{{ h.name }}</span>{% endif %}
-              </td>
-              {% if multi_owner %}<td class="left nm">{{ h.owners }}</td>{% endif %}
-              <td>{{ "{:g}".format(h.quantity) }}</td>
-              <td>{{ h.avg_cost | money(currency) }}</td>
-              <td>{{ h.current_price | money(currency) }}</td>
-              <td>{{ h.invested | money(currency) }}</td>
-              <td>{{ h.current_value | money(currency) }}</td>
-              <td class="{{ m.sign(h.pnl_pct) }}">{{ m.pct(h.pnl_pct) }}</td>
-              <td>{{ "{:.2f}".format(h.weight) if h.weight is not none else "–" }}%</td>
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
+
+      {% if grouped %}
+        {% for g in groups %}
+        <div class="group-head">
+          <h3 class="group-title">{{ g.name }}</h3>
+          <span class="group-meta">{{ g.holdings|length }} holdings · {{ g.value | money(currency) }} · {{ "%.1f"|format(g.weight) if g.weight is not none else "–" }}% of household · <span class="{{ m.sign(g.pnl_pct) }}">{{ m.pct(g.pnl_pct) }}</span></span>
+        </div>
+        <div class="table-scroll">
+          <table class="holdings-table">
+            {{ cthead(multi_owner) }}
+            <tbody>{{ crows(g.holdings, currency, multi_owner) }}</tbody>
+            <tfoot>
+              <tr class="subtotal">
+                <td class="left">Subtotal</td>
+                {% if multi_owner %}<td></td>{% endif %}
+                <td></td><td></td><td></td>
+                <td>{{ g.invested | money(currency) }}</td>
+                <td>{{ g.value | money(currency) }}</td>
+                <td class="{{ m.sign(g.pnl_pct) }}">{{ m.pct(g.pnl_pct) }}</td>
+                <td>{{ "%.2f"|format(g.weight) if g.weight is not none else "–" }}%</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+        {% endfor %}
+      {% else %}
+        <div class="table-scroll">
+          <table id="holdings" class="holdings-table">
+            {{ cthead(multi_owner) }}
+            <tbody>{{ crows(holdings, currency, multi_owner) }}</tbody>
+          </table>
+        </div>
+      {% endif %}
     </section>
     {% endif %}
   </main>

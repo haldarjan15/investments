@@ -243,15 +243,25 @@ def _asset_group(asset_class: str | None) -> str:
     return "Other"
 
 
-def _group_holdings(rows: list[dict], total_value: float) -> list[dict]:
-    """Split holdings into ordered asset-class sections, each with a subtotal."""
+_COMBINED_ORDER = ["US Stocks", "Indian Stocks", "Mutual Funds", "Other"]
+
+
+def _combined_group(row: dict) -> str:
+    """Bucket a merged household holding by market + asset class."""
+    if row.get("src_currency") == "USD":
+        return "US Stocks"
+    grp = _asset_group(row.get("asset_class"))
+    if grp in ("Mutual Funds", "ETFs"):
+        return "Mutual Funds"
+    return "Indian Stocks"
+
+
+def _build_groups(rows: list[dict], total_value: float, order: list[str], classify) -> list[dict]:
+    """Split rows into ordered sections (by `classify`), each with a subtotal."""
     buckets: dict[str, list[dict]] = {}
     for r in rows:
-        buckets.setdefault(_asset_group(r.get("asset_class")), []).append(r)
-
-    ordered = [g for g in _GROUP_ORDER if g in buckets]
-    ordered += [g for g in buckets if g not in _GROUP_ORDER]
-
+        buckets.setdefault(classify(r), []).append(r)
+    ordered = [g for g in order if g in buckets] + [g for g in buckets if g not in order]
     groups = []
     for name in ordered:
         hs = buckets[name]
@@ -259,15 +269,21 @@ def _group_holdings(rows: list[dict], total_value: float) -> list[dict]:
         val = sum(h["current_value"] or 0.0 for h in hs)
         pnl = val - inv
         groups.append({
-            "name": name,
-            "holdings": hs,
-            "invested": inv,
-            "value": val,
-            "pnl": pnl,
+            "name": name, "holdings": hs, "invested": inv, "value": val, "pnl": pnl,
             "pnl_pct": (pnl / inv * 100.0) if inv else None,
             "weight": (val / total_value * 100.0) if total_value else None,
         })
     return groups
+
+
+def _group_combined(rows: list[dict], total_value: float) -> list[dict]:
+    return _build_groups(rows, total_value, _COMBINED_ORDER, _combined_group)
+
+
+def _group_holdings(rows: list[dict], total_value: float) -> list[dict]:
+    """Split holdings into ordered asset-class sections, each with a subtotal."""
+    return _build_groups(rows, total_value, _GROUP_ORDER,
+                         lambda r: _asset_group(r.get("asset_class")))
 
 
 def _allocation(rows: list[dict], total_value: float) -> list[dict]:
@@ -387,6 +403,7 @@ def build_combined(portfolios: list[dict], base_currency: str, label: str) -> di
                 "symbol": r["symbol"], "name": r["name"], "quantity": 0.0,
                 "invested_base": 0.0, "value_base": 0.0,
                 "price_change_pct": r["price_change_pct"], "owners": [],
+                "src_currency": cur, "asset_class": r["asset_class"],
             })
             m["quantity"] += r["quantity"] or 0.0
             m["invested_base"] += to_base(r["invested"], cur)
@@ -413,8 +430,12 @@ def build_combined(portfolios: list[dict], base_currency: str, label: str) -> di
             "price_change_pct": m["price_change_pct"],
             "owners": ", ".join(sorted(set(m["owners"]))),
             "is_m7": is_m7(m["symbol"]),
+            "src_currency": m["src_currency"],
+            "asset_class": m["asset_class"],
         })
     rows.sort(key=lambda r: r["current_value"] or 0.0, reverse=True)
+
+    groups = _group_combined(rows, grand_value)
 
     as_of = [p["prices"]["as_of"] for p in parts if p["prices"]["as_of"]]
     price_meta = {
@@ -434,6 +455,8 @@ def build_combined(portfolios: list[dict], base_currency: str, label: str) -> di
         "parts": parts,
         "funded_count": len(funded),
         "holdings": rows,
+        "groups": groups,
+        "grouped": len(groups) > 1,
         "allocation": _allocation(rows, grand_value),
         "has_price_change": any(r["price_change_pct"] is not None for r in rows),
         "multi_owner": any(len(set(m["owners"])) > 1 for m in merged.values()),
