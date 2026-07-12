@@ -26,11 +26,13 @@ from dataclasses import dataclass
 # ---------------------------------------------------------------------------
 
 COLUMN_ALIASES: dict[str, list[str]] = {
-    "symbol": ["symbol", "ticker", "stock", "instrument", "scrip", "name", "company"],
+    "symbol": ["symbol", "ticker", "stock", "instrument", "scrip", "code"],
+    "name": ["name", "company", "company name", "security", "security name", "stock name"],
     "quantity": ["quantity", "qty", "shares", "units", "holding", "holdings", "no of shares"],
     "avg_cost": [
         "avg cost", "average cost", "avg price", "average price", "buy price",
-        "avg buy price", "average buy price", "purchase price", "cost price", "cost basis",
+        "avg buy price", "average buy price", "avg buy price p s", "purchase price",
+        "cost price", "cost basis",
     ],
     "current_price": [
         "current price", "market price", "last price", "ltp", "price",
@@ -42,8 +44,13 @@ COLUMN_ALIASES: dict[str, list[str]] = {
     ],
     "current_value": [
         "current value", "market value", "mkt value", "current amount",
-        "value", "current holding value", "holding value", "market amount",
+        "present value", "value", "current holding value", "holding value", "market amount",
     ],
+    "price_change_pct": [
+        "price change", "price change pct", "price ch", "day change", "days change",
+        "change pct", "1d change", "todays change", "daily change",
+    ],
+    "prev_close": ["prev close", "previous close", "prior close", "last close"],
 }
 
 
@@ -100,6 +107,9 @@ class Holding:
     current_price: float | None
     invested: float | None
     current_value: float | None
+    name: str | None = None
+    price_change_pct: float | None = None
+    prev_close: float | None = None
 
     def resolve(self) -> None:
         """Fill in invested / current_value from price * quantity when missing."""
@@ -112,6 +122,17 @@ class Holding:
             self.current_price = self.current_value / self.quantity
         if self.avg_cost is None and self.invested is not None and self.quantity:
             self.avg_cost = self.invested / self.quantity
+        # Derive today's price change % from prev close when not given directly.
+        if (
+            self.price_change_pct is None
+            and self.prev_close
+            and self.current_price is not None
+        ):
+            self.price_change_pct = (self.current_price - self.prev_close) / self.prev_close * 100.0
+
+    @property
+    def display_name(self) -> str:
+        return self.name or self.symbol
 
     @property
     def pnl(self) -> float | None:
@@ -133,6 +154,11 @@ def load_holdings(path: str) -> tuple[list[Holding], dict[str, str]]:
         headers = reader.fieldnames or []
         mapping = detect_columns(headers)
 
+        # If there's no ticker column, fall back to the company/name column as
+        # the identifier so exports that only carry a Name still work.
+        if "symbol" not in mapping and "name" in mapping:
+            mapping["symbol"] = mapping["name"]
+
         if "symbol" not in mapping:
             raise ValueError(
                 f"Could not find a symbol/ticker column. Headers seen: {headers}"
@@ -148,6 +174,7 @@ def load_holdings(path: str) -> tuple[list[Holding], dict[str, str]]:
             qty = parse_number(row.get(mapping["quantity"]))
             if not symbol or qty is None:
                 continue  # skip totals rows / blanks
+            name = (row.get(mapping.get("name", "")) or "").strip() or None
             holding = Holding(
                 symbol=symbol,
                 quantity=qty,
@@ -155,8 +182,25 @@ def load_holdings(path: str) -> tuple[list[Holding], dict[str, str]]:
                 current_price=parse_number(row.get(mapping.get("current_price", ""))),
                 invested=parse_number(row.get(mapping.get("invested", ""))),
                 current_value=parse_number(row.get(mapping.get("current_value", ""))),
+                name=name,
+                price_change_pct=parse_number(row.get(mapping.get("price_change_pct", ""))),
+                prev_close=parse_number(row.get(mapping.get("prev_close", ""))),
             )
             holding.resolve()
             holdings.append(holding)
 
     return holdings, mapping
+
+
+def summarize(holdings: list[Holding]) -> dict[str, float | None]:
+    """Aggregate portfolio-level totals from a list of holdings."""
+    invested = sum((h.invested or 0.0) for h in holdings)
+    value = sum((h.current_value or 0.0) for h in holdings)
+    pnl = value - invested
+    return {
+        "invested": invested,
+        "value": value,
+        "unrealised_pnl": pnl,
+        "unrealised_pnl_pct": (pnl / invested * 100.0) if invested else None,
+        "count": len(holdings),
+    }

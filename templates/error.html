@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Portfolio — error</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}" />
+</head>
+<body>
+  <main class="container">
+    <section class="panel">
+      <h2>Couldn't load the portfolio</h2>
+      <p class="neg">{{ message }}</p>
+      <p>Point the app at a valid Vested CSV with <code>python app.py --csv your_export.csv</code>.</p>
+    </section>
+  </main>
+</body>
+</html>
