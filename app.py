@@ -29,8 +29,8 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 # the CSV is denominated in. Live US quotes are only fetched for USD portfolios.
 PORTFOLIOS = [
     {"slug": "me", "label": "My Portfolio", "csv": "Vested_Holdings.csv", "currency": "USD", "broker": "Vested"},
-    {"slug": "wife", "label": "My Wife Portfolio", "csv": "Wife_Holdings.csv", "currency": "USD", "broker": "Vested"},
-    {"slug": "wife-kite", "label": "My Wife Kite Portfolio", "csv": "Wife_Kite_Holdings.csv", "currency": "INR", "broker": "Zerodha Kite"},
+    {"slug": "wife", "label": "Sanchayeeta's US Portfolio", "csv": "Wife_Holdings.csv", "currency": "USD", "broker": "Vested"},
+    {"slug": "wife-kite", "label": "Sanchayeeta's India Portfolio", "csv": "Wife_Kite_Holdings.csv", "currency": "INR", "broker": "Zerodha Kite"},
 ]
 # Combined views: each aggregates a subset of portfolios into one base currency.
 US_DASHBOARD = {"slug": "us-dashboard", "label": "US Dashboard"}
