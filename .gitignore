@@ -1,0 +1,10 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Real portfolio exports — keep private, don't commit
+*_holdings.csv
+!sample_vested_holdings.csv
+vested*.csv
