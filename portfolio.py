@@ -28,7 +28,10 @@ from dataclasses import dataclass
 COLUMN_ALIASES: dict[str, list[str]] = {
     "symbol": ["symbol", "ticker", "stock", "instrument", "scrip", "code"],
     "name": ["name", "company", "company name", "security", "security name", "stock name"],
-    "quantity": ["quantity", "qty", "shares", "units", "holding", "holdings", "no of shares"],
+    "quantity": [
+        "quantity", "qty", "shares", "units", "holding", "holdings", "no of shares",
+        "total shares held", "shares held", "total shares",
+    ],
     "avg_cost": [
         "avg cost", "average cost", "avg price", "average price", "buy price",
         "avg buy price", "average buy price", "avg buy price p s", "purchase price",
@@ -40,27 +43,38 @@ COLUMN_ALIASES: dict[str, list[str]] = {
     ],
     "invested": [
         "invested", "invested amount", "investment", "buy value", "cost value",
-        "total cost", "amount invested", "invested value",
+        "total cost", "amount invested", "total amount invested", "invested value",
     ],
     "current_value": [
         "current value", "market value", "mkt value", "current amount",
-        "present value", "value", "current holding value", "holding value", "market amount",
+        "present value", "value", "current holding value", "holding value",
+        "market amount", "current equity value",
     ],
+    # Percent-oriented only, so a "Daily Change (USD)" column is never mistaken
+    # for the percentage change.
     "price_change_pct": [
-        "price change", "price change pct", "price ch", "day change", "days change",
-        "change pct", "1d change", "todays change", "daily change",
+        "price change pct", "daily change pct", "day change pct", "days change pct",
+        "change pct", "1d change pct", "todays change pct", "price ch", "price chg",
     ],
     "prev_close": ["prev close", "previous close", "prior close", "last close"],
 }
 
 
+# Standalone currency/unit tokens that appear in export headers (e.g. the
+# "(USD)" in Vested's "Current Price (USD)") and carry no matching signal.
+_UNIT_TOKENS = re.compile(r"\b(usd|inr|rs|gbp|eur|aed|dollars?)\b")
+
+
 def _normalize(text: str) -> str:
-    """Lowercase and strip everything but letters/digits/spaces for matching."""
-    return re.sub(r"[^a-z0-9 ]+", " ", text.lower()).strip()
+    """Lowercase, spell out %, drop unit words, keep only letters/digits/spaces."""
+    t = text.lower().replace("%", " pct ")
+    t = re.sub(r"[^a-z0-9 ]+", " ", t)
+    t = _UNIT_TOKENS.sub(" ", t)
+    return t.strip()
 
 
 def _collapse(text: str) -> str:
-    """Remove spaces too, so 'avg cost' == 'avgcost' == 'avg_cost'."""
+    """Remove spaces too, so 'avg cost' == 'avgcost' == 'Avg Cost (USD)'."""
     return re.sub(r"\s+", "", _normalize(text))
 
 
