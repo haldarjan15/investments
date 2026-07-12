@@ -38,6 +38,13 @@ SERIES_COLORS = [
 OTHER_COLOR = "#898781"
 MAX_SLICES = 8
 
+# "Magnificent Seven" mega-cap tech stocks, highlighted in the holdings tables.
+M7_TICKERS = {"AAPL", "MSFT", "GOOGL", "GOOG", "AMZN", "NVDA", "META", "TSLA"}
+
+
+def is_m7(symbol: str) -> bool:
+    return symbol.strip().upper() in M7_TICKERS
+
 app = Flask(__name__)
 
 
@@ -77,6 +84,7 @@ def _holding_dict(h: Holding, total_value: float) -> dict:
         "pnl_pct": h.pnl_pct,
         "weight": weight,
         "price_change_pct": h.price_change_pct,
+        "is_m7": is_m7(h.symbol),
     }
 
 
@@ -189,6 +197,7 @@ def build_combined() -> dict:
             "weight": (value / total_value * 100.0) if (value and total_value) else None,
             "price_change_pct": m["price_change_pct"],
             "owners": ", ".join(sorted(set(m["owners"]))),
+            "is_m7": is_m7(m["symbol"]),
         })
     rows.sort(key=lambda r: r["current_value"] or 0.0, reverse=True)
 

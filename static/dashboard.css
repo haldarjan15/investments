@@ -212,6 +212,27 @@ tbody tr:hover { background: color-mix(in srgb, var(--muted) 8%, transparent); }
 .pos { color: var(--pos); }
 .neg { color: var(--neg); }
 
+/* Magnificent Seven highlight */
+tbody tr.m7 { background: color-mix(in srgb, #eda100 9%, transparent); }
+tbody tr.m7:hover { background: color-mix(in srgb, #eda100 16%, transparent); }
+tbody tr.m7 td.left:first-child { box-shadow: inset 3px 0 0 #eda100; }
+.badge-m7 {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  vertical-align: middle;
+  color: #8a5d00;
+  background: color-mix(in srgb, #eda100 22%, transparent);
+  border: 1px solid color-mix(in srgb, #eda100 50%, transparent);
+}
+@media (prefers-color-scheme: dark) {
+  .badge-m7 { color: #f0c04a; }
+}
+
 .foot { color: var(--muted); font-size: 12px; margin-top: 8px; }
 .foot code {
   background: var(--surface);

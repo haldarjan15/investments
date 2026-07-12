@@ -107,9 +107,10 @@
           </thead>
           <tbody>
             {% for h in holdings %}
-            <tr>
+            <tr class="{% if h.is_m7 %}m7{% endif %}">
               <td class="left">
                 <span class="sym">{{ h.symbol }}</span>
+                {% if h.is_m7 %}<span class="badge-m7">M7</span>{% endif %}
                 {% if h.name and h.name != h.symbol %}<span class="nm">{{ h.name }}</span>{% endif %}
               </td>
               {% if multi_owner %}<td class="left nm">{{ h.owners }}</td>{% endif %}
