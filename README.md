@@ -112,7 +112,9 @@ it to the expenses, dated today, and the button turns green. Deleting that expen
 turns it red again. The pen beside an expense's description edits it. The bin removes an unpaid row from that month, and a new
 month starts with the previous month's amounts. They are kept per month in the git-ignored
 `category_amounts.json`. Expenses are kept in the local, git-ignored
-`expenses.json` file. **Manage categories**
+`expenses.json` file. The
+`LAST_CATEGORIES` list in `expenses.py` sets which ones are always shown last.
+**Manage categories**
 adds, renames and deletes categories (kept in the git-ignored `categories.json`).
 
 A readable month-by-month copy is written to `Expence.MD` (also git-ignored) at

@@ -669,6 +669,8 @@ def _render_expenses(month: str, form: dict | None = None, error: str = ""):
         rows = expenses.load(EXPENSES_PATH)
         saved = expenses.load_category_amounts(CATEGORY_AMOUNTS_PATH)
         data = expenses.summarize_month(rows, month, today, extra_months=saved)
+        # Stable sort: newest first within the ordinary expenses.
+        data["entries"].sort(key=lambda r: expenses.last_position(r["category"]))
         data["categories"] = expenses.category_rows(
             rows, expenses.carry_over(saved, month, today, names), month)
     except (OSError, ValueError) as exc:

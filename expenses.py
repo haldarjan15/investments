@@ -23,6 +23,12 @@ DEFAULT_CATEGORIES = [
     "School Fees Contribution", "Office Kiti", "Credit Card Bill", "Life Insurance",
     "Other",
 ]
+# Always listed last, in this order, in By Category and in Expenses.
+LAST_CATEGORIES = [
+    "APEX for RD", "SBI for RD", "ICICI for RD", "Life Insurance",
+    "Life Insurance Contribution", "Goat Farming Inv.", "School Fees Contribution",
+    "Travel Inv.",
+]
 MAX_AMOUNT = 1e9
 MAX_DESCRIPTION = 120
 MAX_CATEGORY = 40
@@ -255,6 +261,12 @@ def _load_for(amounts_path: str, names: list[str], month: str) -> dict:
     return carry_over(load_category_amounts(amounts_path), month, date.today(), names)
 
 
+def last_position(name: str) -> int:
+    """0 for an ordinary category, else its place among the ones listed last."""
+    order = [n.casefold() for n in LAST_CATEGORIES]
+    return order.index(name.casefold()) + 1 if name.casefold() in order else 0
+
+
 def category_rows(rows: list[dict], saved: dict, month: str) -> list[dict]:
     """One month's By Category rows, with Paid derived from the expenses."""
     entries = {r["sourceCategoryId"]: r for r in rows if r.get("sourceCategoryId")}
@@ -276,11 +288,12 @@ def category_rows(rows: list[dict], saved: dict, month: str) -> list[dict]:
             "id": category_id(month, name), "name": name, "amount": amount,
             "description": state.get("description", ""), "paid": entry is not None,
         })
-    out.sort(key=lambda c: c["amount"], reverse=True)
+    out.sort(key=lambda c: (last_position(c["name"]), -c["amount"]))
+    largest = max((c["amount"] for c in out), default=0.0)
     total = sum(c["amount"] for c in out)
     for c in out:
         c["pct"] = c["amount"] / total * 100.0
-        c["bar"] = c["amount"] / out[0]["amount"] * 100.0  # relative to largest
+        c["bar"] = c["amount"] / largest * 100.0
     return out
 
 
