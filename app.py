@@ -15,15 +15,25 @@ Tabs are configured in PORTFOLIOS below — point each at a CSV export.
 from __future__ import annotations
 
 import argparse
+import json
+import math
 import os
+import shutil
+import tempfile
 from datetime import datetime
 
-from flask import Flask, jsonify, redirect, render_template, url_for
+from flask import Flask, jsonify, redirect, render_template, request, send_from_directory, url_for
 
+import pdf_import
+import analyser
 import prices
+from pdf_import import PdfImportError
 from portfolio import Holding, load_holdings, summarize
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+BACKUP_DIR = os.path.join(BASE_DIR, "backups")
+CASH_BALANCES_PATH = os.path.join(BASE_DIR, "cash_balances.json")
+MAX_UPLOAD_MB = 20
 
 # Each tab: a slug (URL), a display label, the CSV backing it, and the currency
 # the CSV is denominated in. Live US quotes are only fetched for USD portfolios.
@@ -44,8 +54,6 @@ SERIES_COLORS = [
     "#2a78d6", "#1baf7a", "#eda100", "#008300",
     "#4a3aa7", "#e34948", "#e87ba4", "#eb6834",
 ]
-OTHER_COLOR = "#898781"
-MAX_SLICES = 8
 
 # "Magnificent Seven" mega-cap tech stocks, highlighted in the holdings tables.
 M7_TICKERS = {"AAPL", "MSFT", "GOOGL", "GOOG", "AMZN", "NVDA", "META", "TSLA"}
@@ -153,6 +161,7 @@ def inr_block(value: float | None, invested: float | None, currency: str = "USD"
 
 app = Flask(__name__)
 app.config["LIVE_PRICES"] = True  # override current prices with live Yahoo quotes
+app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_MB * 1024 * 1024  # cap PDF uploads
 app.jinja_env.filters["money"] = fmt_money
 
 
@@ -197,9 +206,50 @@ def _find_portfolio(slug: str) -> dict | None:
     return next((p for p in PORTFOLIOS if p["slug"] == slug), None)
 
 
+def _upload_target(portfolio: dict) -> dict:
+    """The subset of a portfolio config the upload form needs."""
+    return {"slug": portfolio["slug"], "label": portfolio["label"], "currency": portfolio["currency"]}
+
+
+def _cash_balances() -> dict[str, float]:
+    """Read manually maintained cash balances, defaulting missing accounts to zero."""
+    if not os.path.exists(CASH_BALANCES_PATH):
+        return {}
+    with open(CASH_BALANCES_PATH, encoding="utf-8") as fh:
+        balances = json.load(fh)
+    if not isinstance(balances, dict):
+        raise ValueError("Cash balance data must be a JSON object.")
+    return {
+        slug: float(amount)
+        for slug, amount in balances.items()
+        if _find_portfolio(slug)
+        and _find_portfolio(slug).get("currency") == "USD"
+        and isinstance(amount, (int, float))
+        and not isinstance(amount, bool)
+        and math.isfinite(amount)
+        and amount >= 0
+    }
+
+
+def _save_cash_balance(slug: str, amount: float) -> None:
+    balances = _cash_balances()
+    balances[slug] = amount
+    fd, tmp = tempfile.mkstemp(dir=BASE_DIR, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(balances, fh, indent=2)
+            fh.write("\n")
+        os.replace(tmp, CASH_BALANCES_PATH)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
 def _nav(active: str) -> list[dict]:
     """Build the tab list shared by every page."""
-    items = [
+    items = [{"slug": "analyser", "label": "Analyser", "href": url_for("analyser_page")}]
+    items += [
         {"slug": p["slug"], "label": p["label"], "href": url_for("portfolio_page", slug=p["slug"])}
         for p in PORTFOLIOS
     ]
@@ -287,30 +337,27 @@ def _group_holdings(rows: list[dict], total_value: float) -> list[dict]:
 
 
 def _allocation(rows: list[dict], total_value: float) -> list[dict]:
-    """Top MAX_SLICES holdings by value; the remainder folds into 'Other'."""
+    """Display every holding with its percentage share of the total."""
     ranked = sorted(
         [r for r in rows if (r["current_value"] or 0) > 0],
         key=lambda r: r["current_value"],
         reverse=True,
     )
-    allocation = []
-    for i, r in enumerate(ranked[:MAX_SLICES]):
-        allocation.append({
-            "label": r["symbol"],
-            "value": r["current_value"],
-            "pct": (r["current_value"] / total_value * 100.0) if total_value else None,
-            "color": SERIES_COLORS[i],
-        })
-    rest = ranked[MAX_SLICES:]
-    if rest:
-        rest_value = sum(r["current_value"] for r in rest)
-        allocation.append({
-            "label": f"Other ({len(rest)})",
-            "value": rest_value,
-            "pct": (rest_value / total_value * 100.0) if total_value else None,
-            "color": OTHER_COLOR,
-        })
-    return allocation
+    return [{
+        "label": r["symbol"],
+        "value": r["current_value"],
+        "pct": (r["current_value"] / total_value * 100.0) if total_value else None,
+        "color": _series_color(i),
+    } for i, r in enumerate(ranked)]
+
+
+def _series_color(i: int) -> str:
+    """Palette colour for the first slices, then distinct golden-angle hues so
+    every holding gets its own slice colour instead of repeating the palette."""
+    if i < len(SERIES_COLORS):
+        return SERIES_COLORS[i]
+    hue = (i * 137.508) % 360
+    return f"hsl({hue:.0f}, 55%, 52%)"
 
 
 def load_portfolio(portfolio: dict) -> dict:
@@ -348,6 +395,7 @@ def load_portfolio(portfolio: dict) -> dict:
         "detected_columns": mapping,
         "source": portfolio["csv"],
         "exists": os.path.exists(path),
+        "available_cash": _cash_balances().get(portfolio["slug"], 0.0),
         "has_price_change": any(r["price_change_pct"] is not None for r in rows),
         "prices": price_meta,
         "inr": inr_block(summary["value"], summary["invested"], currency),
@@ -448,6 +496,7 @@ def build_combined(portfolios: list[dict], base_currency: str, label: str) -> di
     return {
         "label": label,
         "grand": grand,
+        "available_cash": sum(p["available_cash"] for p in parts) if base_currency == "USD" else 0.0,
         "currency": base_currency,
         "fx_rate": rate,
         "fx_live": rate_live,
@@ -474,6 +523,16 @@ def index():
     return redirect(url_for("portfolio_page", slug=PORTFOLIOS[0]["slug"]))
 
 
+@app.route("/service-worker.js")
+def service_worker():
+    # Served from the root (not /static/) so its default scope covers the
+    # whole app instead of just the static folder.
+    resp = send_from_directory(os.path.join(BASE_DIR, "static"), "service-worker.js")
+    resp.headers["Service-Worker-Allowed"] = "/"
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
 @app.route("/p/<slug>")
 def portfolio_page(slug: str):
     portfolio = _find_portfolio(slug)
@@ -483,11 +542,49 @@ def portfolio_page(slug: str):
         data = load_portfolio(portfolio)
     except ValueError as exc:
         return render_template("error.html", message=str(exc), nav=_nav(slug)), 400
-    return render_template("dashboard.html", nav=_nav(slug), active=slug, **data)
+    return render_template(
+        "dashboard.html", nav=_nav(slug), active=slug,
+        upload_targets=[_upload_target(portfolio)],
+        imported=request.args.get("imported", type=int),
+        **data,
+    )
+
+
+@app.route("/cash/<slug>", methods=["POST"])
+def update_cash_balance(slug: str):
+    portfolio = _find_portfolio(slug)
+    if portfolio is None or portfolio.get("currency") != "USD":
+        return render_template("error.html", message="Cash balances are only available for US portfolios.", nav=_nav("")), 404
+
+    try:
+        amount = float(request.form.get("amount", ""))
+    except ValueError:
+        amount = float("nan")
+    if not math.isfinite(amount) or amount < 0:
+        return render_template(
+            "error.html", nav=_nav(slug), title="Invalid cash balance",
+            message="Enter a non-negative cash balance in USD.",
+            back=url_for("portfolio_page", slug=slug), back_label="Back",
+        ), 400
+
+    return_to = request.form.get("return_to")
+    try:
+        _save_cash_balance(slug, amount)
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        return render_template(
+            "error.html", nav=_nav(slug), title="Couldn't save cash balance",
+            message=str(exc), back=url_for("portfolio_page", slug=slug), back_label="Back",
+        ), 500
+
+    if return_to == url_for("us_dashboard_page"):
+        return redirect(url_for("us_dashboard_page"))
+    return redirect(url_for("portfolio_page", slug=slug))
 
 
 @app.route("/dashboard")
 def combined_page():
+    # No upload box here: every holding on this page belongs to one of the
+    # portfolio tabs, so imports happen there.
     data = build_combined(PORTFOLIOS, BASE_CURRENCY, COMBINED["label"])
     return render_template("combined.html", nav=_nav(COMBINED["slug"]), active=COMBINED["slug"], **data)
 
@@ -496,7 +593,159 @@ def combined_page():
 def us_dashboard_page():
     us = [p for p in PORTFOLIOS if p.get("currency") == "USD"]
     data = build_combined(us, "USD", US_DASHBOARD["label"])
-    return render_template("combined.html", nav=_nav(US_DASHBOARD["slug"]), active=US_DASHBOARD["slug"], **data)
+    return render_template(
+        "combined.html", nav=_nav(US_DASHBOARD["slug"]), active=US_DASHBOARD["slug"],
+        upload_targets=[_upload_target(p) for p in us],
+        **data,
+    )
+
+
+@app.route("/analyser")
+def analyser_page():
+    """Render explainable buy/sell signals for a watchlist of US tickers."""
+    requested = request.args.get("tickers", "").strip()
+    if requested:
+        tickers = [item for item in requested.split(",") if item.strip()]
+    else:
+        tickers = []
+        for portfolio in PORTFOLIOS:
+            if portfolio.get("currency") != "USD":
+                continue
+            path = _csv_path(portfolio)
+            if os.path.exists(path):
+                try:
+                    holdings, _ = load_holdings(path)
+                    tickers.extend(h.symbol for h in holdings)
+                except ValueError:
+                    continue
+        if not tickers:
+            tickers = analyser.DEFAULT_TICKERS.split(",")
+    if request.args.get("refresh") == "1":
+        analyser.clear_cache()
+    data = analyser.analyse(tickers)
+    return render_template("analyser.html", nav=_nav("analyser"), active="analyser", **data)
+
+
+# --------------------------------------------------------------------------- #
+# PDF import
+#
+# Two steps on purpose: /import only parses and shows what it found, /import/confirm
+# is the one that touches disk. Nothing is written until you've seen the rows.
+# The parsed CSV rides between the two in a hidden form field, so what you approve
+# is byte-for-byte what gets saved — no temp files or session state in between.
+# --------------------------------------------------------------------------- #
+
+def _import_error(message: str, back: str, status: int = 400):
+    return render_template(
+        "error.html", nav=_nav(""), title="Couldn't import that PDF",
+        message=message, back=back, back_label="Back",
+    ), status
+
+
+def _write_csv(path: str, text: str) -> str:
+    """Back up the current CSV, then replace it atomically. Returns backup path."""
+    backup = ""
+    if os.path.exists(path):
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        name, ext = os.path.splitext(os.path.basename(path))
+        backup = os.path.join(BACKUP_DIR, f"{name}.{stamp}{ext}")
+        shutil.copy2(path, backup)
+
+    # Write beside the target so os.replace stays on one filesystem, keeping the
+    # swap atomic — a crash mid-write can't leave a half-written portfolio.
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+    return backup
+
+
+@app.route("/import", methods=["POST"])
+def import_pdf():
+    """Parse an uploaded broker statement and show it for review."""
+    back = request.form.get("return_to") or url_for("index")
+    portfolio = _find_portfolio((request.form.get("target") or "").strip())
+    if portfolio is None:
+        return _import_error("Pick which portfolio to import into.", back)
+
+    upload = request.files.get("statement")
+    if not upload or not upload.filename:
+        return _import_error("Choose a PDF file to upload.", back)
+    if not upload.filename.lower().endswith(".pdf"):
+        return _import_error(f"“{upload.filename}” isn't a PDF. Export the statement as PDF and try again.", back)
+
+    try:
+        result = pdf_import.parse_pdf(upload.read(), password=request.form.get("password") or None)
+    except PdfImportError as exc:
+        return _import_error(str(exc), back)
+
+    currency = portfolio["currency"]
+    summary = summarize(result.holdings)
+    rows = [_holding_dict(h, summary["value"] or 0.0, currency) for h in result.holdings]
+    rows.sort(key=lambda r: r["current_value"] or 0.0, reverse=True)
+
+    return render_template(
+        "import_preview.html",
+        nav=_nav(portfolio["slug"]),
+        active=portfolio["slug"],
+        target=_upload_target(portfolio),
+        source_file=upload.filename,
+        result=result,
+        summary=summary,
+        holdings=rows,
+        currency=currency,
+        csv_text=pdf_import.to_csv_text(result.holdings, currency),
+        replaces=portfolio["csv"],
+        return_to=back,
+    )
+
+
+@app.route("/import/confirm", methods=["POST"])
+def import_confirm():
+    """Save the reviewed rows over the target portfolio's CSV."""
+    back = request.form.get("return_to") or url_for("index")
+    portfolio = _find_portfolio((request.form.get("target") or "").strip())
+    if portfolio is None:
+        return _import_error("Unknown portfolio — nothing was changed.", back)
+
+    csv_text = request.form.get("csv_text") or ""
+    if not csv_text.strip():
+        return _import_error("Nothing to import — the reviewed rows were empty.", back)
+
+    path = _csv_path(portfolio)
+
+    # Parse it once more before overwriting, so a CSV the dashboard can't read
+    # never replaces one it can.
+    fd, probe = tempfile.mkstemp(suffix=".csv")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(csv_text)
+        holdings, _ = load_holdings(probe)
+    except ValueError as exc:
+        return _import_error(f"The reviewed rows didn't validate: {exc}", back)
+    finally:
+        os.remove(probe)
+
+    if not holdings:
+        return _import_error("Nothing to import — no holdings in the reviewed rows.", back)
+
+    _write_csv(path, csv_text)
+    return redirect(url_for("portfolio_page", slug=portfolio["slug"], imported=len(holdings)))
+
+
+@app.errorhandler(413)
+def upload_too_large(_exc):
+    return _import_error(
+        f"That file is larger than {MAX_UPLOAD_MB} MB. Broker statements are normally "
+        "well under this — check you picked the right file.",
+        url_for("index"), status=413,
+    )
 
 
 @app.route("/api/portfolio/<slug>")
@@ -525,6 +774,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the portfolio dashboard.")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--lan", action="store_true", help="Allow phones on the local network to connect")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--no-live", action="store_true", help="Use CSV snapshot prices, don't fetch live quotes.")
     args = parser.parse_args()
@@ -535,8 +785,9 @@ def main() -> None:
     for p in PORTFOLIOS:
         exists = "ok" if os.path.exists(_csv_path(p)) else "missing"
         print(f"  {p['label']:20s} -> {p['csv']} ({exists})")
-    print(f"Open http://{args.host}:{args.port}")
-    app.run(host=args.host, port=args.port, debug=args.debug)
+    host = "0.0.0.0" if args.lan else args.host
+    print(f"Open http://{host}:{args.port}")
+    app.run(host=host, port=args.port, debug=args.debug)
 
 
 if __name__ == "__main__":

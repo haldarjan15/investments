@@ -5,3 +5,5 @@
 flask>=3.0
 # Live current prices (Yahoo) — optional; app falls back to CSV snapshot without it:
 yfinance>=0.2
+# Importing broker holdings from a PDF statement (the upload box on each tab):
+pdfplumber>=0.11

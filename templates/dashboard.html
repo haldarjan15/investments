@@ -26,7 +26,7 @@
       {% if h.is_m7 %}<span class="badge-m7">M7</span>{% endif %}
       {% if h.name and h.name != h.symbol %}<span class="nm">{{ h.name }}</span>{% endif %}
     </td>
-    <td>{{ "{:g}".format(h.quantity) }}</td>
+    <td>{{ "{:.12g}".format(h.quantity) }}</td>
     <td>{{ h.avg_cost | money(cur) }}</td>
     <td>{{ h.current_price | money(cur) }}</td>
     <td>{{ h.invested | money(cur) }}</td>
@@ -43,6 +43,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>{{ label }}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}" />
+  {% include '_pwa_head.html' %}
 </head>
 <body>
   {% include '_nav.html' %}
@@ -50,12 +51,30 @@
   <main class="container">
     <h1 class="page-title">{{ label }}{% if broker %}<span class="subtle">{{ broker }} · {{ currency }}</span>{% endif %}</h1>
 
+    {% if imported %}
+    <div class="pricebar live"><span class="dot-live"></span>Imported {{ imported }} holdings from your PDF · previous <code>{{ source }}</code> saved in <code>backups/</code></div>
+    {% endif %}
+
     {% if summary.count == 0 %}
     <section class="panel empty">
       <h2>No holdings yet</h2>
       <p>This portfolio is backed by <code>{{ source }}</code>{% if not exists %} (file not found){% endif %}.</p>
-      <p>Add a broker holdings export there — send me the PDF and I'll convert it.</p>
+      <p>Upload your broker's PDF statement below and it'll be filled in for you.</p>
     </section>
+    {% if currency == 'USD' %}
+    <section class="panel cash-panel">
+      <div>
+        <h2>Remaining Amount to Invest</h2>
+        <div class="card-value">{{ available_cash | money(currency) }}</div>
+        <div class="card-note">Available USD cash · update to match your brokerage account.</div>
+      </div>
+      <form class="cash-form" method="post" action="{{ url_for('update_cash_balance', slug=slug) }}">
+        <label class="cash-field"><span>Cash balance (USD)</span><input type="number" name="amount" min="0" step="0.01" value="{{ '%.2f'|format(available_cash) }}" required /></label>
+        <button class="btn btn-primary" type="submit">Update</button>
+      </form>
+    </section>
+    {% endif %}
+    {% if upload_targets %}{% with open_upload = true %}{% include '_upload.html' %}{% endwith %}{% endif %}
     {% else %}
 
     {% if prices.live %}
@@ -85,6 +104,17 @@
         <div class="card-label">HOLDINGS</div>
         <div class="card-value">{{ summary.count }}</div>
       </div>
+      {% if currency == 'USD' %}
+      <div class="card accent-cash">
+        <div class="card-label">REMAINING AMOUNT TO INVEST</div>
+        <div class="card-value">{{ available_cash | money(currency) }}</div>
+        <div class="card-note">Available USD cash · update to match your brokerage account.</div>
+        <form class="cash-form" method="post" action="{{ url_for('update_cash_balance', slug=slug) }}">
+          <label class="cash-field"><span>Cash balance (USD)</span><input type="number" name="amount" min="0" step="0.01" value="{{ '%.2f'|format(available_cash) }}" required /></label>
+          <button class="btn btn-primary" type="submit">Update</button>
+        </form>
+      </div>
+      {% endif %}
       {% if inr.converted %}
       <div class="card accent-inr">
         <div class="card-label">CURRENT VALUE (INR)</div>
@@ -150,6 +180,8 @@
         </div>
       {% endif %}
     </section>
+
+    {% if upload_targets %}{% include '_upload.html' %}{% endif %}
 
     <footer class="foot">
       Source <code>{{ source }}</code> · detected:

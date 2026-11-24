@@ -4,13 +4,15 @@
   <meta charset="utf-8" />
   <title>Portfolio — error</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}" />
+  {% include '_pwa_head.html' %}
 </head>
 <body>
   {% if nav %}{% include '_nav.html' %}{% endif %}
   <main class="container">
     <section class="panel">
-      <h2>Couldn't load the portfolio</h2>
+      <h2>{{ title or "Couldn't load the portfolio" }}</h2>
       <p class="neg">{{ message }}</p>
+      {% if back %}<p><a class="btn btn-ghost" href="{{ back }}">{{ back_label or "Back" }}</a></p>{% endif %}
     </section>
   </main>
 </body>

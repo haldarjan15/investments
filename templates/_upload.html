@@ -1,0 +1,38 @@
+{# Upload a broker PDF statement. Expects `upload_targets` (list of
+   {slug, label, currency}); with more than one it renders a picker, which is
+   what the US Dashboard needs since it has no CSV of its own. #}
+<section class="panel upload">
+  <details {% if open_upload %}open{% endif %}>
+    <summary>
+      <span class="upload-title">Import from a PDF statement</span>
+      <span class="upload-hint">Upload your broker's holdings / P&amp;L PDF — you'll review the rows before anything is saved.</span>
+    </summary>
+
+    <form class="upload-form" method="post" action="{{ url_for('import_pdf') }}" enctype="multipart/form-data">
+      <input type="hidden" name="return_to" value="{{ request.path }}" />
+
+      {% if upload_targets|length > 1 %}
+      <label class="field">
+        <span class="field-label">Import into</span>
+        <select name="target">
+          {% for t in upload_targets %}<option value="{{ t.slug }}">{{ t.label }}</option>{% endfor %}
+        </select>
+      </label>
+      {% else %}
+      <input type="hidden" name="target" value="{{ upload_targets[0].slug }}" />
+      {% endif %}
+
+      <label class="field">
+        <span class="field-label">Statement PDF</span>
+        <input type="file" name="statement" accept="application/pdf,.pdf" required />
+      </label>
+
+      <label class="field">
+        <span class="field-label">Password <span class="field-note">if the PDF is locked</span></span>
+        <input type="password" name="password" autocomplete="off" placeholder="optional" />
+      </label>
+
+      <button class="btn btn-primary" type="submit">Read PDF</button>
+    </form>
+  </details>
+</section>

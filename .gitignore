@@ -8,3 +8,8 @@ venv/
 *_holdings.csv
 !sample_vested_holdings.csv
 vested*.csv
+
+# Uploaded broker statements and the pre-import CSV backups
+*.pdf
+backups/
+cash_balances.json

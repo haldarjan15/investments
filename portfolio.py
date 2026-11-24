@@ -40,6 +40,9 @@ COLUMN_ALIASES: dict[str, list[str]] = {
     "current_price": [
         "current price", "market price", "last price", "ltp", "price",
         "close price", "closing price", "current market price",
+        # Last in the list on purpose: a statement whose only price is the
+        # previous close is marked to that, but an LTP column still wins.
+        "previous closing price", "previous closing",
     ],
     "invested": [
         "invested", "invested amount", "investment", "buy value", "cost value",

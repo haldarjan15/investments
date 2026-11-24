@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Analyser</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}" />
+  {% include '_pwa_head.html' %}
+</head>
+<body>
+  {% include '_nav.html' %}
+  <main class="container analyser-page">
+    <div class="analyser-heading">
+      <div>
+        <h1 class="page-title">Analyser <span class="subtle">US market signals</span></h1>
+        <p class="disclaimer"><strong>Not financial advice.</strong> Informational and educational analysis only. No return is guaranteed.</p>
+      </div>
+      <a class="btn" href="{{ url_for('analyser_page', tickers=tickers|join(','), refresh=1) }}">Refresh analysis</a>
+    </div>
+
+    <form class="watchlist-form" method="get" action="{{ url_for('analyser_page') }}">
+      <label for="tickers">Watchlist</label>
+      <input id="tickers" name="tickers" value="{{ tickers|join(',') }}" placeholder="AAPL, MSFT, NVDA" />
+      <button class="btn btn-primary" type="submit">Analyse tickers</button>
+      <span class="form-hint">Up to 40 valid US symbols. Results cache for {{ cache_ttl_minutes }} minutes.</span>
+    </form>
+
+    <div class="analysis-meta">Last run {{ ran_at }}{% if cached %} · served from cache{% endif %} · {{ source_note }}</div>
+
+    <section class="market-strip">
+      {% for label, item in market_context.items() %}
+      <div><span>{{ label }}</span><strong>{{ "%.2f"|format(item.value) if item.value is not none else "Unavailable" }}{% if label != 'VIX' and item.change_pct is not none %} <small class="{{ 'pos' if item.change_pct >= 0 else 'neg' }}">{{ "%+.2f"|format(item.change_pct) }}%</small>{% endif %}</strong></div>
+      {% else %}<div><span>Market context</span><strong>Unavailable</strong></div>{% endfor %}
+    </section>
+
+    <section class="recommendation-grid">
+      <div class="recommendation-list"><h2>Top Buy</h2>{% for row in buys %}<div><strong>{{ row.ticker }}</strong><span class="signal-pill buy">{{ row.score }}</span><p>{{ row.rationale }}</p></div>{% else %}<p class="muted">No buy candidates in this watchlist.</p>{% endfor %}</div>
+      <div class="recommendation-list"><h2>Top Sell / Avoid</h2>{% for row in sells %}<div><strong>{{ row.ticker }}</strong><span class="signal-pill sell">{{ row.score }}</span><p>{{ row.rationale }}</p></div>{% else %}<p class="muted">No sell or avoid candidates in this watchlist.</p>{% endfor %}</div>
+    </section>
+
+    <section class="panel analyser-panel">
+      <div class="panel-head"><h2>Ranked signals</h2><span class="muted">Click a row to audit the reasoning trail</span></div>
+      <div class="table-scroll">
+        <table id="analysis-table" class="analysis-table">
+          <thead><tr><th class="left">TICKER</th><th>VIEW</th><th>SCORE <button class="sort-button" type="button" data-sort="score">↕</button></th><th>SENTIMENT</th><th class="left">RATIONALE</th></tr></thead>
+          <tbody>
+          {% for row in rows %}
+            <tr class="analysis-row" data-score="{{ row.score }}" data-target="detail-{{ loop.index }}">
+              <td class="left"><strong class="sym">{{ row.ticker }}</strong><span class="nm">{{ row.fundamentals.sector }}</span></td>
+              <td><span class="signal-pill {{ row.direction }}">{{ row.recommendation }}</span></td>
+              <td><strong>{{ row.score }}</strong><span class="score-track"><i style="width: {{ row.score }}%"></i></span></td>
+              <td>{{ row.sentiment }}</td><td class="left rationale">{{ row.rationale }}</td>
+            </tr>
+            <tr id="detail-{{ loop.index }}" class="analysis-detail"><td colspan="5">
+              <div class="detail-grid">
+                <div><h3>{{ row.ticker }} signals</h3><ul>{% for signal in row.signals %}<li>{{ signal }}</li>{% else %}<li>No technical signals were available.</li>{% endfor %}</ul><p class="data-quality">{{ row.data_quality }} · {{ row.intraday_candles }} hourly candles available</p></div>
+                <div><h3>Daily candles and moving averages</h3><canvas class="price-chart" data-patterns='{{ row.signals|tojson }}' data-chart='{{ row.chart|tojson }}'></canvas></div>
+                <div><h3>News drivers</h3>{% for item in row.news %}<article class="news-item"><strong>{{ item.title }}</strong><small>{{ item.source }} · {{ item.timestamp }}</small><p>{{ item.summary }}</p></article>{% else %}<p class="muted">No recent news returned. Technical-only score.</p>{% endfor %}{% for event in row.impact_events %}<span class="event-tag">High impact: {{ event }}</span>{% endfor %}</div>
+              </div>
+              <div class="fundamental-line"><span>P/E: {{ "%.2f"|format(row.fundamentals.pe) if row.fundamentals.pe is not none else "Unavailable" }}</span><span>Market cap: {{ "%.2fB"|format(row.fundamentals.market_cap / 1000000000) if row.fundamentals.market_cap is not none else "Unavailable" }}</span><span>Earnings: {{ row.fundamentals.earnings_date }}</span><span>Technical: {{ row.technical_score }}</span></div>
+            </td></tr>
+          {% else %}<tr><td colspan="5" class="empty">No valid tickers to analyse.</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <footer class="foot">Reasoning is logged in each expanded ticker detail. Missing news or fundamentals never substitutes fabricated values.</footer>
+  </main>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="{{ url_for('static', filename='analyser.js') }}"></script>
+</body>
+</html>

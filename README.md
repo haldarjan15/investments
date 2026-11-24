@@ -42,13 +42,77 @@ If auto-detection misses a column, run the tool once — it prints the
 `Detected columns:` mapping so you can see what matched. Then either rename the
 header in your CSV or add the alias to `COLUMN_ALIASES` in `portfolio.py`.
 
+## Using it on your phone (install as an app)
+
+The dashboard is a PWA (progressive web app), so it can be installed on a
+phone's home screen with its own icon, no APK or app store needed:
+
+1. Run `start.bat` (or `python app.py --lan`) on the PC that will host it.
+   `--lan` binds to your machine's local network address instead of just
+   `127.0.0.1`, so phones on the same WiFi can reach it — `start.bat` now
+   prints that address, e.g. `http://192.168.1.23:5000`.
+2. On the phone, open that address in Chrome (Android) or Safari (iPhone),
+   on the same WiFi network.
+3. Chrome: menu (⋮) → **Add to Home screen**. Safari: share icon → **Add to
+   Home Screen**. It installs with the ₹ icon and opens full-screen, no
+   browser chrome.
+
+Because it's binding to your LAN, anyone on the same WiFi could reach it too
+— fine on a home network, but don't run `--lan` on shared/public WiFi. There's
+no login, so treat network access as the only barrier.
+
+## Importing a PDF statement
+
+Brokers hand out holdings and P&L statements as PDFs, so every portfolio tab in
+the dashboard has an **Import from a PDF statement** box. The US Dashboard has
+one too, with a picker for which US portfolio to import into.
+
+1. Pick the statement PDF. If it's password protected — Indian broker and CAS
+   statements usually are — put the password in the optional field.
+2. **Review** the parsed holdings. Nothing is written yet: the page shows every
+   row it found, the totals, and anything worth a second look (a column it
+   couldn't identify, rows it skipped, or a position whose printed P&L doesn't
+   match quantity × prices, which is the tell-tale of a mis-read column).
+3. **Import** replaces that tab's CSV. The previous file is copied to
+   `backups/<Name>.<timestamp>.csv` first, so an import is always undoable by
+   copying the backup back over the original.
+
+Columns are recognised by the same alias matching the CSV importer uses, so any
+header wording that works in a CSV works in a PDF. Three layouts are handled:
+
+- **Ruled tables** — the straightforward case.
+- **Column positions** — a spreadsheet printed wider than the page, where the
+  remaining columns continue on the next page and long values overflow into
+  their neighbours. Zerodha's holdings statement does both; columns are worked
+  out from where words sit rather than from the extracted text, which interleaves
+  overlapping cells into nonsense. Pages are stitched back together side by side,
+  and a statement that lists equity, then funds, then a combined section is
+  de-duplicated.
+- **Flowing text** — the header line fixes the column order and each row is read
+  as "label, then N figures".
+
+Scanned/image PDFs won't work; the text has to be selectable. Where a fund's name
+is wider than its column, the tail is painted over the next cell and can't be
+recovered — the name comes through truncated, so check it on the review page.
+
+## US cash balances
+
+The US portfolio tabs let you enter each Vested account's available USD cash.
+The US Dashboard shows the combined balance and the per-account breakdown.
+Balances are manually maintained in the local, git-ignored
+`cash_balances.json` file; they are not included in Vested holdings exports.
+
 ## Privacy
 
-Real exports are git-ignored (`*_holdings.csv`, `vested*.csv`). Only
+Real exports are git-ignored (`*_holdings.csv`, `vested*.csv`), as are uploaded
+statements and pre-import backups (`*.pdf`, `backups/`). Only
 `sample_vested_holdings.csv` is tracked. Don't commit your actual portfolio.
 
 ## Files
 
 - `portfolio.py` — CSV import, column detection, valuation model
+- `pdf_import.py` — reads holdings out of a broker PDF statement
+- `app.py` — Flask dashboard (tabs, combined views, PDF import routes)
+- `prices.py` — live Yahoo quotes with a short-lived cache
 - `cli.py` — argparse CLI and table rendering
 - `sample_vested_holdings.csv` — example export for a quick demo
