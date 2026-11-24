@@ -11,3 +11,10 @@
     </nav>
   </div>
 </header>
+<script>
+  // On narrow screens the tabs scroll sideways; keep the current one in view.
+  (() => {
+    const tabs = document.querySelector(".tabs"), tab = tabs.querySelector(".tab.active");
+    if (tab) tabs.scrollLeft = tab.offsetLeft - tabs.offsetLeft - (tabs.clientWidth - tab.offsetWidth) / 2;
+  })();
+</script>

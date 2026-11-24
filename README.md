@@ -102,6 +102,22 @@ The US Dashboard shows the combined balance and the per-account breakdown.
 Balances are manually maintained in the local, git-ignored
 `cash_balances.json` file; they are not included in Vested holdings exports.
 
+## Expense tracker
+
+The **Expense Tracker** tab (last in the list) records household spending in
+rupees: date, category, description and amount. Pick a month to see its total, a
+category breakdown and every entry. An amount you add waits in **By
+category** with a red **Paid** button; the pen edits it there. Clicking Paid adds
+it to the expenses, dated today, and the button turns green. Deleting that expense
+turns it red again. The pen beside an expense's description edits it. The bin removes an unpaid row from that month, and a new
+month starts with the previous month's amounts. They are kept per month in the git-ignored
+`category_amounts.json`. Expenses are kept in the local, git-ignored
+`expenses.json` file. **Manage categories**
+adds, renames and deletes categories (kept in the git-ignored `categories.json`).
+
+A readable month-by-month copy is written to `Expence.MD` (also git-ignored) at
+startup and after every change. It is generated, so edit expenses in the tab.
+
 ## Privacy
 
 Real exports are git-ignored (`*_holdings.csv`, `vested*.csv`), as are uploaded
@@ -113,6 +129,7 @@ statements and pre-import backups (`*.pdf`, `backups/`). Only
 - `portfolio.py` — CSV import, column detection, valuation model
 - `pdf_import.py` — reads holdings out of a broker PDF statement
 - `app.py` — Flask dashboard (tabs, combined views, PDF import routes)
+- `expenses.py` — expense storage and monthly summaries
 - `prices.py` — live Yahoo quotes with a short-lived cache
 - `cli.py` — argparse CLI and table rendering
 - `sample_vested_holdings.csv` — example export for a quick demo

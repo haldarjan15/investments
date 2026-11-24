@@ -1,0 +1,347 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{{ label }}</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}" />
+  {% include '_pwa_head.html' %}
+</head>
+<body>
+  {% include '_nav.html' %}
+
+  <main class="container">
+    <div class="panel-head">
+      <h1 class="page-title">{{ label }} <span class="subtle">household · values in ₹</span></h1>
+      <form method="get" action="{{ url_for('expenses_page') }}" class="field">
+        <select name="month" aria-label="Month" onchange="this.form.submit()">
+          {% for m in months %}<option value="{{ m.value }}" {% if m.value == month %}selected{% endif %}>{{ m.label }}</option>{% endfor %}
+        </select>
+        <noscript><button class="btn" type="submit">View</button></noscript>
+      </form>
+    </div>
+
+    <section class="cards" id="month-cards">
+      <div class="card accent-inr">
+        <div class="card-label">SPENT IN {{ month_label }}</div>
+        <div class="card-value">{{ spent | money('INR') }}</div>
+        <div class="card-note">{{ entries|length }} expense{{ '' if entries|length == 1 else 's' }}</div>
+      </div>
+      <div class="card">
+        <div class="card-label">{{ previous_label }}</div>
+        <div class="card-value">{{ previous_spent | money('INR') }}</div>
+        <div class="card-note">Previous month, in full</div>
+      </div>
+      <div class="card">
+        <div class="card-label">TOTAL IN {{ year }}</div>
+        <div class="card-value">{{ year_spent | money('INR') }}</div>
+      </div>
+    </section>
+
+    <section class="panel">
+      <h2>Add an expense</h2>
+      {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
+      <form class="expense-form" method="post" action="{{ url_for('add_expense') }}">
+        <label class="field">
+          <span class="field-label">Date</span>
+          <input type="date" name="date" value="{{ form.date }}" required />
+        </label>
+        <label class="field">
+          <span class="field-label">Category</span>
+          <select name="category" id="category-select" required>
+            <option value="" {% if not form.category %}selected{% endif %} disabled>Choose…</option>
+            {% for c in category_options %}<option {% if c == form.category %}selected{% endif %}>{{ c }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="field grow">
+          <span class="field-label">Description</span>
+          <input type="text" name="description" value="{{ form.description }}" maxlength="{{ max_description }}" placeholder="optional" />
+        </label>
+        <label class="field">
+          <span class="field-label">Amount (₹)</span>
+          <input type="number" name="amount" value="{{ form.amount }}" min="0.01" step="0.01" inputmode="decimal" placeholder="0.00" required />
+        </label>
+        <button class="btn btn-primary" type="submit">Add expense</button>
+      </form>
+    </section>
+
+    <section class="panel upload" id="manage-categories">
+      <details>
+        <summary>
+          <span class="upload-title">Manage categories</span>
+          <span class="upload-hint">Add, rename or delete the categories in the list above.</span>
+        </summary>
+        <form class="category-add" method="post" action="{{ url_for('add_category') }}" data-live data-done="Category added">
+          <input type="hidden" name="month" value="{{ month }}" />
+          <label class="field">
+            <span class="field-label">New category</span>
+            <input type="text" name="name" maxlength="{{ max_category }}" autocomplete="off" required />
+          </label>
+          <button class="btn btn-primary" type="submit">Add category</button>
+        </form>
+        <ul class="category-list" id="category-list">
+          {% for name in category_options %}
+          <li id="category-{{ loop.index }}">
+            <span class="desc-view">
+              <span class="cat-name" id="category-name-{{ loop.index }}">{{ name }}</span>
+              <button class="icon-btn" type="button" data-edit-desc aria-label="Rename category" aria-describedby="category-name-{{ loop.index }}" title="Rename"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.8l2.7 2.7L5.6 13.1l-3.3.6.6-3.3zM9 4.3L11.7 7" /></svg></button>
+              <form method="post" action="{{ url_for('delete_category') }}" data-live data-done="Category deleted" data-focus="[data-edit-desc]"
+                    data-confirm="Delete {{ name }}? Its unpaid row is removed from this month on. Saved expenses are kept.">
+                <input type="hidden" name="month" value="{{ month }}" />
+                <input type="hidden" name="category" value="{{ name }}" />
+                <button class="icon-btn" type="submit" aria-label="Delete category" aria-describedby="category-name-{{ loop.index }}" title="Delete" {% if category_options|length == 1 %}disabled{% endif %}><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v3.8M9.2 7v3.8" /></svg></button>
+              </form>
+            </span>
+            <form class="desc-edit" method="post" action="{{ url_for('rename_category') }}" data-live data-done="Category renamed" data-focus="[data-edit-desc]" hidden>
+              <input type="hidden" name="month" value="{{ month }}" />
+              <input type="hidden" name="category" value="{{ name }}" />
+              <input type="text" name="name" value="{{ name }}" maxlength="{{ max_category }}" aria-label="New name for {{ name }}" autocomplete="off" required />
+              <button class="icon-btn" type="submit" aria-label="Save name" title="Save">✓</button>
+              <button class="icon-btn" type="button" data-cancel-desc aria-label="Cancel editing" title="Cancel">✕</button>
+            </form>
+          </li>
+          {% endfor %}
+        </ul>
+      </details>
+    </section>
+
+    <div id="month-data">
+    {% if categories %}
+    <section class="panel" id="by-category">
+      <h2>By category</h2>
+      <ul class="cat-bars">
+        {% for c in categories %}
+        <li data-category="{{ c.name }}" tabindex="-1" title="{{ c.name }}: {{ c.amount | money('INR') }}{% if c.description %} · {{ c.description }}{% endif %} · {{ 'Paid' if c.paid else 'Not paid' }}">
+          <span class="cat-name" id="cat-{{ loop.index }}">{{ c.name }}</span>
+          <span class="cat-track"><i style="width: {{ '%.2f'|format(c.bar) }}%"></i></span>
+          <span class="cat-amount">
+            <span class="amount-view">
+              {{ c.amount | money('INR') }}
+              <button class="icon-btn" type="button" data-edit aria-label="Edit amount" aria-describedby="cat-{{ loop.index }}"
+                      title="{{ 'Delete the expense entry to edit' if c.paid else 'Edit amount' }}" {% if c.paid %}disabled{% endif %}>
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.8l2.7 2.7L5.6 13.1l-3.3.6.6-3.3zM9 4.3L11.7 7" /></svg>
+              </button>
+            </span>
+            {% if not c.paid %}
+            <form class="amount-edit" method="post" action="{{ url_for('edit_category_amount') }}" data-live data-done="Amount updated" data-focus="[data-edit]" novalidate hidden>
+              <input type="hidden" name="month" value="{{ month }}" />
+              <input type="hidden" name="category" value="{{ c.name }}" />
+              <input type="number" name="amount" value="{{ '%.2f'|format(c.amount) }}" min="0.01" step="0.01" inputmode="decimal" aria-label="New amount for {{ c.name }} in rupees" aria-describedby="cat-error-{{ loop.index }}" />
+              <button class="icon-btn" type="submit" aria-label="Save amount" title="Save">✓</button>
+              <button class="icon-btn" type="button" data-cancel aria-label="Cancel editing" title="Cancel">✕</button>
+            </form>
+            {% endif %}
+          </span>
+          <span class="cat-pct">{{ "%.1f"|format(c.pct) }}%</span>
+          <span class="cat-actions">
+            {% if c.paid %}
+            <button class="icon-btn" type="button" aria-label="Remove category" aria-describedby="cat-{{ loop.index }}" title="Delete the expense entry to remove" disabled><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v3.8M9.2 7v3.8" /></svg></button>
+            <button class="btn btn-paid is-paid" type="button" aria-label="Already paid" aria-describedby="cat-{{ loop.index }}" disabled>Paid ✓</button>
+            {% else %}
+            <form method="post" action="{{ url_for('remove_category') }}" data-live data-done="Removed from By Category" data-focus="[data-edit]"
+                  data-confirm="Remove {{ c.name }} from {{ month_label }}?">
+              <input type="hidden" name="month" value="{{ month }}" />
+              <input type="hidden" name="category" value="{{ c.name }}" />
+              <button class="icon-btn" type="submit" aria-label="Remove category" aria-describedby="cat-{{ loop.index }}" title="Remove"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M6.8 7v3.8M9.2 7v3.8" /></svg></button>
+            </form>
+            <form method="post" action="{{ url_for('mark_category_paid') }}" data-live data-focus="[data-edit]:enabled"
+                  data-done="Added to Expenses{% if today_label != month_label %} ({{ today_label }}){% endif %}">
+              <input type="hidden" name="month" value="{{ month }}" />
+              <input type="hidden" name="category" value="{{ c.name }}" />
+              <button class="btn btn-paid" type="submit" aria-label="Mark as paid" aria-describedby="cat-{{ loop.index }}">Paid</button>
+            </form>
+            {% endif %}
+          </span>
+          <p class="cat-error" id="cat-error-{{ loop.index }}" role="alert" hidden></p>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    {% endif %}
+
+    {% if entries %}
+    <section class="panel" id="expenses">
+      <div class="panel-head">
+        <h2>Expenses</h2>
+        <input type="search" id="search" placeholder="Search expenses…" />
+      </div>
+      <div class="table-scroll">
+        <table id="expense-table">
+          <thead>
+            <tr>
+              <th class="left">DATE</th>
+              <th class="left">CATEGORY</th>
+              <th class="left">DESCRIPTION</th>
+              <th>AMOUNT</th>
+              <th><span class="sr-only">Delete</span></th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for e in entries %}
+            <tr id="expense-{{ e.id }}">
+              <td class="left">{{ e.date[8:] }} {{ month_label[:3] }}</td>
+              <td class="left"><span class="sym">{{ e.category }}</span></td>
+              <td class="left desc">
+                <span class="desc-view">
+                  <span>{{ e.description or '–' }}</span>
+                  <button class="icon-btn" type="button" data-edit-desc title="{{ 'Edit' if e.description else 'Add' }} description"
+                          aria-label="{{ 'Edit' if e.description else 'Add' }} description">
+                    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.8l2.7 2.7L5.6 13.1l-3.3.6.6-3.3zM9 4.3L11.7 7" /></svg>
+                  </button>
+                </span>
+                <form class="desc-edit" method="post" action="{{ url_for('edit_expense_description', expense_id=e.id) }}" data-live data-done="Description saved" data-focus="[data-edit-desc]" hidden>
+                  <input type="hidden" name="month" value="{{ month }}" />
+                  <input type="text" name="description" value="{{ e.description }}" maxlength="{{ max_description }}" placeholder="Description" aria-label="Description for {{ e.category }} expense" autocomplete="off" />
+                  <button class="icon-btn" type="submit" aria-label="Save description" title="Save">✓</button>
+                  <button class="icon-btn" type="button" data-cancel-desc aria-label="Cancel editing" title="Cancel">✕</button>
+                </form>
+              </td>
+              <td>{{ e.amount | money('INR') }}</td>
+              <td>
+                <form method="post" action="{{ url_for('delete_expense', expense_id=e.id) }}"
+                      onsubmit="return confirm('Delete this expense?')">
+                  <button class="btn-delete" type="submit" aria-label="Delete {{ e.category }} expense of {{ e.amount | money('INR') }}">Delete</button>
+                </form>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+          <tfoot>
+            <tr class="subtotal">
+              <td class="left">Month total</td><td></td><td></td>
+              <td>{{ spent | money('INR') }}</td><td></td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </section>
+    {% else %}
+    <section class="panel empty">
+      <h2>No expenses in {{ month_label }}</h2>
+      <p>{% if categories %}Click Paid on a category to add it here.{% else %}Add one above and the category breakdown appears here.{% endif %}</p>
+    </section>
+    {% endif %}
+    </div>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const toast = document.getElementById("toast");
+    let toastTimer;
+    const showToast = (text) => {
+      toast.textContent = text;
+      toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove("show"), 3000);
+    };
+
+    // --- By Category: the pen swaps the amount for an input -------------------
+    const showError = (li, text) => {
+      const error = li.querySelector(".cat-error");
+      error.textContent = text;
+      error.hidden = !text;
+      li.querySelector(".amount-edit [name=amount]").setAttribute("aria-invalid", Boolean(text));
+    };
+    const setEditing = (li, editing) => {
+      const form = li.querySelector(".amount-edit");
+      form.hidden = !editing;
+      li.querySelector(".amount-view").hidden = editing;
+      li.querySelector(".btn-paid").disabled = editing; // save or cancel first
+      showError(li, "");
+      if (editing) form.elements.amount.select();
+      else { form.reset(); li.querySelector("[data-edit]").focus(); }
+    };
+    // --- Expenses and Manage categories: the pen swaps the text for a box ------
+    const setDescEditing = (row, editing) => {
+      const form = row.querySelector(".desc-edit");
+      form.hidden = !editing;
+      row.querySelector(".desc-view").hidden = editing;
+      if (editing) form.querySelector("[type=text]").select();
+      else { form.reset(); row.querySelector("[data-edit-desc]").focus(); }
+    };
+    const closeEditors = () => {
+      document.querySelectorAll(".amount-edit:not([hidden])").forEach((f) => setEditing(f.closest("li"), false));
+      document.querySelectorAll(".desc-edit:not([hidden])").forEach((f) => setDescEditing(f.closest("tr, li"), false));
+    };
+    document.addEventListener("click", (event) => {
+      const textRow = event.target.closest("#expense-table tr, #category-list li");
+      if (textRow && event.target.closest("[data-edit-desc]")) { closeEditors(); setDescEditing(textRow, true); }
+      if (textRow && event.target.closest("[data-cancel-desc]")) setDescEditing(textRow, false);
+
+      const li = event.target.closest(".cat-bars li");
+      if (!li) return;
+      if (event.target.closest("[data-edit]")) {
+        closeEditors();
+        setEditing(li, true);
+      } else if (event.target.closest("[data-cancel]")) {
+        setEditing(li, false);
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      const form = event.target.closest(".amount-edit");
+      if (form && event.key === "Escape") setEditing(form.closest("li"), false);
+      const desc = event.target.closest(".desc-edit");
+      if (desc && event.key === "Escape") setDescEditing(desc.closest("tr, li"), false);
+    });
+
+    // --- Save in place: post, then refresh the totals, categories and table ---
+    document.addEventListener("submit", async (event) => {
+      const form = event.target.closest("form[data-live]");
+      if (!form) return;
+      event.preventDefault();
+      if (form.dataset.busy) return;
+      if (form.dataset.confirm && !confirm(form.dataset.confirm)) return;
+      const li = form.closest("tr, li"); // none for the add-category form
+      const input = form.elements.amount;
+      if (input && !(Number(input.value) > 0)) {
+        showError(li, "Enter a number greater than 0.");
+        input.focus();
+        return;
+      }
+      form.dataset.busy = "1";
+      try {
+        const response = await fetch(form.action, { method: "POST", body: new FormData(form) });
+        const page = new DOMParser().parseFromString(await response.text(), "text/html");
+        if (!response.ok) {
+          const reason = page.querySelector(".form-error")?.textContent || "Couldn't save that change.";
+          if (input) showError(li, reason); else showToast(reason);
+          return;
+        }
+        const query = document.getElementById("search")?.value || "";
+        const chosen = document.getElementById("category-select").value;
+        for (const id of ["month-cards", "category-select", "category-list", "month-data"]) {
+          document.getElementById(id).replaceWith(page.getElementById(id));
+        }
+        const select = document.getElementById("category-select");
+        select.value = chosen;
+        if (select.selectedIndex < 0) select.value = "";
+        const search = document.getElementById("search");
+        if (search) { search.value = query; filterExpenses(); }
+        showToast(form.dataset.done);
+        if (!li) {
+          form.reset();
+          form.querySelector("[type=text]").focus();
+          return;
+        }
+        const row = li.id ? document.getElementById(li.id) : [...document.querySelectorAll(".cat-bars li")].find((x) => x.dataset.category === li.dataset.category);
+        (row?.querySelector(form.dataset.focus) || row || document.querySelector(".cat-bars li"))?.focus();
+      } catch {
+        showToast("Couldn't save. Check that the app is running.");
+      } finally {
+        delete form.dataset.busy;
+      }
+    });
+
+    const filterExpenses = () => {
+      if (!document.getElementById("expense-table")) return;
+      const q = document.getElementById("search").value.trim().toLowerCase();
+      for (const row of document.getElementById("expense-table").tBodies[0].rows) {
+        row.style.display = !q || row.textContent.toLowerCase().includes(q) ? "" : "none";
+      }
+    };
+    document.addEventListener("input", (event) => { if (event.target.id === "search") filterExpenses(); });
+  </script>
+</body>
+</html>

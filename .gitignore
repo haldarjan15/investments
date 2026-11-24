@@ -13,3 +13,7 @@ vested*.csv
 *.pdf
 backups/
 cash_balances.json
+expenses.json
+category_amounts.json
+categories.json
+Expence.MD

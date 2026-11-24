@@ -20,12 +20,13 @@ import math
 import os
 import shutil
 import tempfile
-from datetime import datetime
+from datetime import date, datetime
 
 from flask import Flask, jsonify, redirect, render_template, request, send_from_directory, url_for
 
 import pdf_import
 import analyser
+import expenses
 import prices
 from pdf_import import PdfImportError
 from portfolio import Holding, load_holdings, summarize
@@ -33,6 +34,10 @@ from portfolio import Holding, load_holdings, summarize
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 BACKUP_DIR = os.path.join(BASE_DIR, "backups")
 CASH_BALANCES_PATH = os.path.join(BASE_DIR, "cash_balances.json")
+EXPENSES_PATH = os.path.join(BASE_DIR, "expenses.json")
+CATEGORIES_PATH = os.path.join(BASE_DIR, "categories.json")
+CATEGORY_AMOUNTS_PATH = os.path.join(BASE_DIR, "category_amounts.json")
+EXPENSES_REPORT_PATH = os.path.join(BASE_DIR, "Expence.MD")
 MAX_UPLOAD_MB = 20
 
 # Each tab: a slug (URL), a display label, the CSV backing it, and the currency
@@ -46,6 +51,7 @@ PORTFOLIOS = [
 # Combined views: each aggregates a subset of portfolios into one base currency.
 US_DASHBOARD = {"slug": "us-dashboard", "label": "US Dashboard"}
 COMBINED = {"slug": "dashboard", "label": "My Dashboard"}
+EXPENSES = {"slug": "expenses", "label": "Expense Tracker"}
 BASE_CURRENCY = "INR"  # household totals are normalised to this
 FX_FALLBACK = 88.0     # used only if the live USD/INR rate can't be fetched
 
@@ -255,6 +261,7 @@ def _nav(active: str) -> list[dict]:
     ]
     items.append({"slug": US_DASHBOARD["slug"], "label": US_DASHBOARD["label"], "href": url_for("us_dashboard_page")})
     items.append({"slug": COMBINED["slug"], "label": COMBINED["label"], "href": url_for("combined_page")})
+    items.append({"slug": EXPENSES["slug"], "label": EXPENSES["label"], "href": url_for("expenses_page")})
     return items
 
 
@@ -627,6 +634,162 @@ def analyser_page():
 
 
 # --------------------------------------------------------------------------- #
+# Expense tracker
+# --------------------------------------------------------------------------- #
+
+def _update_expense_report() -> None:
+    """Refresh the Markdown copy. The expense itself is already saved, so a
+    locked or unwritable report is only logged; the next change rewrites it."""
+    try:
+        expenses.write_report(EXPENSES_PATH, EXPENSES_REPORT_PATH, _format_inr)
+    except (OSError, ValueError, KeyError) as exc:
+        app.logger.warning("Couldn't update %s: %s", os.path.basename(EXPENSES_REPORT_PATH), exc)
+
+
+def _expense_failure(exc: Exception):
+    return render_template(
+        "error.html", nav=_nav(EXPENSES["slug"]), title="Couldn't load or save expenses",
+        message=f"{getattr(exc, 'source', os.path.basename(EXPENSES_PATH))}: {exc}",
+        back=url_for("index"), back_label="Back",
+    ), 500
+
+
+def _render_expenses(month: str, form: dict | None = None, error: str = ""):
+    today = date.today()
+    try:
+        first = date.fromisoformat(f"{month}-01")
+        month = max(first, expenses.MIN_DATE).isoformat()[:7]
+    except ValueError:
+        month = today.isoformat()[:7]
+    # Empty-form defaults; on a rejected submit, keep what was typed.
+    fields = {"date": today.isoformat(), "category": "", "description": "", "amount": ""}
+    fields.update(form or {})
+    try:
+        names = expenses.load_categories(CATEGORIES_PATH)
+        rows = expenses.load(EXPENSES_PATH)
+        saved = expenses.load_category_amounts(CATEGORY_AMOUNTS_PATH)
+        data = expenses.summarize_month(rows, month, today, extra_months=saved)
+        data["categories"] = expenses.category_rows(
+            rows, expenses.carry_over(saved, month, today, names), month)
+    except (OSError, ValueError) as exc:
+        return _expense_failure(exc)
+    return render_template(
+        "expenses.html", nav=_nav(EXPENSES["slug"]), active=EXPENSES["slug"],
+        label=EXPENSES["label"], category_options=names, max_category=expenses.MAX_CATEGORY,
+        max_description=expenses.MAX_DESCRIPTION, form=fields, error=error,
+        today_label=expenses.month_label(today.isoformat()[:7]), **data,
+    ), 400 if error else 200
+
+
+@app.route("/expenses")
+def expenses_page():
+    return _render_expenses(request.args.get("month", ""))
+
+
+@app.route("/expenses", methods=["POST"])
+def add_expense():
+    # Goes to the By Category row; only Paid puts anything in the expenses.
+    try:
+        names = expenses.load_categories(CATEGORIES_PATH)
+        record = expenses.validate(request.form, names)
+        expenses.add_to_category(EXPENSES_PATH, CATEGORY_AMOUNTS_PATH, names, record)
+    except expenses.ExpenseError as exc:
+        return _render_expenses((request.form.get("date") or "")[:7], request.form.to_dict(), str(exc))
+    except (OSError, ValueError) as exc:
+        return _expense_failure(exc)
+    return redirect(url_for("expenses_page", month=record["date"][:7]))
+
+
+@app.route("/expenses/<expense_id>/description", methods=["POST"])
+def edit_expense_description(expense_id: str):
+    try:
+        updated = expenses.set_description(EXPENSES_PATH, expense_id, request.form.get("description"))
+    except expenses.ExpenseError as exc:
+        return _render_expenses(request.form.get("month", ""), error=str(exc))
+    except (OSError, ValueError) as exc:
+        return _expense_failure(exc)
+    _update_expense_report()
+    return redirect(url_for("expenses_page", month=updated["date"][:7], _anchor="expenses"))
+
+
+@app.route("/expenses/<expense_id>/delete", methods=["POST"])
+def delete_expense(expense_id: str):
+    try:
+        removed = expenses.delete(EXPENSES_PATH, expense_id)
+    except (OSError, ValueError) as exc:
+        return _expense_failure(exc)
+    _update_expense_report()
+    return redirect(url_for("expenses_page", month=removed["date"][:7] if removed else None))
+
+
+def _change_category(change, *args):
+    """Apply one By Category change for the posted month and category."""
+    month, name = request.form.get("month", ""), request.form.get("category", "")
+    try:
+        names = expenses.load_categories(CATEGORIES_PATH)
+        change(EXPENSES_PATH, CATEGORY_AMOUNTS_PATH, names, month, name, *args)
+    except expenses.ExpenseError as exc:
+        return _render_expenses(month, error=str(exc))
+    except (OSError, ValueError) as exc:
+        return _expense_failure(exc)
+    return redirect(url_for("expenses_page", month=month, _anchor="by-category"))
+
+
+@app.route("/expenses/category/amount", methods=["POST"])
+def edit_category_amount():
+    try:
+        amount = expenses.parse_amount(request.form.get("amount"))
+    except expenses.ExpenseError as exc:
+        return _render_expenses(request.form.get("month", ""), error=str(exc))
+    return _change_category(expenses.set_category_amount, amount)
+
+
+@app.route("/expenses/category/remove", methods=["POST"])
+def remove_category():
+    return _change_category(expenses.remove_category)
+
+
+@app.route("/expenses/category/paid", methods=["POST"])
+def mark_category_paid():
+    response = _change_category(expenses.mark_paid, date.today())
+    _update_expense_report()
+    return response
+
+
+def _change_category_list(change, *args):
+    """Apply one change to the list of categories."""
+    month = request.form.get("month", "")
+    try:
+        change(*args)
+    except expenses.ExpenseError as exc:
+        return _render_expenses(month, error=str(exc))
+    except (OSError, ValueError) as exc:
+        return _expense_failure(exc)
+    return redirect(url_for("expenses_page", month=month, _anchor="manage-categories"))
+
+
+@app.route("/expenses/categories/add", methods=["POST"])
+def add_category():
+    return _change_category_list(expenses.add_category, CATEGORIES_PATH, request.form.get("name"))
+
+
+@app.route("/expenses/categories/rename", methods=["POST"])
+def rename_category():
+    response = _change_category_list(
+        expenses.rename_category, EXPENSES_PATH, CATEGORY_AMOUNTS_PATH, CATEGORIES_PATH,
+        request.form.get("category", ""), request.form.get("name"))
+    _update_expense_report()
+    return response
+
+
+@app.route("/expenses/categories/remove", methods=["POST"])
+def delete_category():
+    return _change_category_list(
+        expenses.delete_category, EXPENSES_PATH, CATEGORY_AMOUNTS_PATH, CATEGORIES_PATH,
+        request.form.get("category", ""))
+
+
+# --------------------------------------------------------------------------- #
 # PDF import
 #
 # Two steps on purpose: /import only parses and shows what it found, /import/confirm
@@ -781,6 +944,7 @@ def main() -> None:
 
     app.config["LIVE_PRICES"] = not args.no_live
     print(f"Live prices: {'on (Yahoo)' if app.config['LIVE_PRICES'] else 'off (CSV snapshot)'}")
+    _update_expense_report()
     print("Portfolios:")
     for p in PORTFOLIOS:
         exists = "ok" if os.path.exists(_csv_path(p)) else "missing"
