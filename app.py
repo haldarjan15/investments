@@ -743,7 +743,11 @@ def edit_category_amount():
         amount = expenses.parse_amount(request.form.get("amount"))
     except expenses.ExpenseError as exc:
         return _render_expenses(request.form.get("month", ""), error=str(exc))
-    return _change_category(expenses.set_category_amount, amount)
+    include_paid = request.form.get("view") == "predicted"
+    response = _change_category(expenses.set_category_amount, amount, include_paid)
+    if include_paid:
+        _update_expense_report()
+    return response
 
 
 @app.route("/expenses/category/remove", methods=["POST"])

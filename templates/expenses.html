@@ -107,8 +107,49 @@
 
     <div id="month-data">
     {% if categories %}
-    <section class="panel" id="by-category">
-      <h2>By category</h2>
+    <div class="folder">
+    <div class="folder-tabs" role="tablist" aria-label="Category views">
+      <button class="folder-tab" type="button" role="tab" id="tab-predicted" aria-controls="predicted-expenses" aria-selected="true">Predicted Monthly Expenses</button>
+      <button class="folder-tab" type="button" role="tab" id="tab-by-category" aria-controls="by-category" aria-selected="false" tabindex="-1">By Category</button>
+    </div>
+    <section class="panel folder-panel" id="predicted-expenses" role="tabpanel" aria-labelledby="tab-predicted">
+      <div class="panel-head section-total">
+        <h2>Predicted monthly total</h2>
+        <span class="section-total-value">{{ categories | sum(attribute='amount') | money('INR') }}</span>
+      </div>
+      <ul class="cat-bars">
+        {% for c in categories %}
+        <li data-category="{{ c.name }}" tabindex="-1" title="{{ c.name }}: {{ c.amount | money('INR') }}{% if c.description %} · {{ c.description }}{% endif %}">
+          <span class="cat-name" id="pcat-{{ loop.index }}">{{ c.name }}</span>
+          <span class="cat-track"><i style="width: {{ '%.2f'|format(c.bar) }}%"></i></span>
+          <span class="cat-amount">
+            <span class="amount-view">
+              {{ c.amount | money('INR') }}
+              <button class="icon-btn" type="button" data-edit aria-label="Edit amount" aria-describedby="pcat-{{ loop.index }}" title="Edit amount">
+                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 2.8l2.7 2.7L5.6 13.1l-3.3.6.6-3.3zM9 4.3L11.7 7" /></svg>
+              </button>
+            </span>
+            <form class="amount-edit" method="post" action="{{ url_for('edit_category_amount') }}" data-live data-done="Amount updated" data-focus="[data-edit]" novalidate hidden>
+              <input type="hidden" name="month" value="{{ month }}" />
+              <input type="hidden" name="category" value="{{ c.name }}" />
+              <input type="hidden" name="view" value="predicted" />
+              <input type="number" name="amount" value="{{ '%.2f'|format(c.amount) }}" min="0.01" step="0.01" inputmode="decimal" aria-label="New amount for {{ c.name }} in rupees" aria-describedby="pcat-error-{{ loop.index }}" />
+              <button class="icon-btn" type="submit" aria-label="Save amount" title="Save">✓</button>
+              <button class="icon-btn" type="button" data-cancel aria-label="Cancel editing" title="Cancel">✕</button>
+            </form>
+          </span>
+          <span class="cat-pct">{{ "%.1f"|format(c.pct) }}%</span>
+          <p class="cat-error" id="pcat-error-{{ loop.index }}" role="alert" hidden></p>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+
+    <section class="panel folder-panel" id="by-category" role="tabpanel" aria-labelledby="tab-by-category" hidden>
+      <div class="panel-head section-total">
+        <h2>By category total</h2>
+        <span class="section-total-value">{{ categories | sum(attribute='amount') | money('INR') }}</span>
+      </div>
       <ul class="cat-bars">
         {% for c in categories %}
         <li data-category="{{ c.name }}" tabindex="-1" title="{{ c.name }}: {{ c.amount | money('INR') }}{% if c.description %} · {{ c.description }}{% endif %} · {{ 'Paid' if c.paid else 'Not paid' }}">
@@ -157,6 +198,7 @@
         {% endfor %}
       </ul>
     </section>
+    </div>
 
     {% endif %}
 
@@ -237,7 +279,40 @@
       toastTimer = setTimeout(() => toast.classList.remove("show"), 3000);
     };
 
-    // --- By Category: the pen swaps the amount for an input -------------------
+    // --- Folder tabs: Predicted Monthly Expenses / By Category -----------------
+    let activeTab = sessionStorage.getItem("expenses-tab") || "tab-predicted";
+    const applyTab = () => {
+      const tabs = [...document.querySelectorAll(".folder-tab")];
+      if (!tabs.some((t) => t.id === activeTab)) activeTab = tabs[0]?.id;
+      for (const tab of tabs) {
+        const on = tab.id === activeTab;
+        tab.setAttribute("aria-selected", on);
+        tab.tabIndex = on ? 0 : -1;
+        document.getElementById(tab.getAttribute("aria-controls")).hidden = !on;
+      }
+    };
+    const selectTab = (tab) => {
+      activeTab = tab.id;
+      sessionStorage.setItem("expenses-tab", activeTab);
+      applyTab();
+      tab.focus();
+    };
+    document.addEventListener("click", (event) => {
+      const tab = event.target.closest(".folder-tab");
+      if (tab) selectTab(tab);
+    });
+    document.addEventListener("keydown", (event) => {
+      const tab = event.target.closest(".folder-tab");
+      if (!tab || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      const tabs = [...document.querySelectorAll(".folder-tab")];
+      const i = tabs.indexOf(tab);
+      const next = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: tabs.length - 1 }[event.key];
+      selectTab(tabs[(next + tabs.length) % tabs.length]);
+    });
+    applyTab();
+
+    // --- Predicted / By Category: the pen swaps the amount for an input -------
     const showError = (li, text) => {
       const error = li.querySelector(".cat-error");
       error.textContent = text;
@@ -248,7 +323,8 @@
       const form = li.querySelector(".amount-edit");
       form.hidden = !editing;
       li.querySelector(".amount-view").hidden = editing;
-      li.querySelector(".btn-paid").disabled = editing; // save or cancel first
+      const paid = li.querySelector(".btn-paid");
+      if (paid) paid.disabled = editing; // save or cancel first
       showError(li, "");
       if (editing) form.elements.amount.select();
       else { form.reset(); li.querySelector("[data-edit]").focus(); }
@@ -270,7 +346,7 @@
       if (textRow && event.target.closest("[data-edit-desc]")) { closeEditors(); setDescEditing(textRow, true); }
       if (textRow && event.target.closest("[data-cancel-desc]")) setDescEditing(textRow, false);
 
-      const li = event.target.closest(".cat-bars li");
+      const li = event.target.closest(".folder-panel .cat-bars li");
       if (!li) return;
       if (event.target.closest("[data-edit]")) {
         closeEditors();
@@ -314,6 +390,7 @@
         for (const id of ["month-cards", "category-select", "category-list", "month-data"]) {
           document.getElementById(id).replaceWith(page.getElementById(id));
         }
+        applyTab();
         const select = document.getElementById("category-select");
         select.value = chosen;
         if (select.selectedIndex < 0) select.value = "";
@@ -325,8 +402,10 @@
           form.querySelector("[type=text]").focus();
           return;
         }
-        const row = li.id ? document.getElementById(li.id) : [...document.querySelectorAll(".cat-bars li")].find((x) => x.dataset.category === li.dataset.category);
-        (row?.querySelector(form.dataset.focus) || row || document.querySelector(".cat-bars li"))?.focus();
+        const panel = li.closest(".folder-panel")?.id || "by-category";
+        const rows = `#${panel} .cat-bars li`;
+        const row = li.id ? document.getElementById(li.id) : [...document.querySelectorAll(rows)].find((x) => x.dataset.category === li.dataset.category);
+        (row?.querySelector(form.dataset.focus) || row || document.querySelector(rows))?.focus();
       } catch {
         showToast("Couldn't save. Check that the app is running.");
       } finally {

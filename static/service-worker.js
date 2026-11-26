@@ -2,7 +2,7 @@
 // speeds up repeat loads of static assets. Pages and API calls always go to
 // the network first (prices/holdings must stay live) and only fall back to
 // cache when offline.
-const CACHE = "portfolio-static-v11";
+const CACHE = "portfolio-static-v14";
 const STATIC_ASSETS = [
   "/static/dashboard.css",
   "/static/dashboard.js",

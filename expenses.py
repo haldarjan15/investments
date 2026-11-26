@@ -331,14 +331,29 @@ def add_to_category(path: str, amounts_path: str, names: list[str], record: dict
         _save_amounts(amounts_path, saved)
 
 
-def set_category_amount(path: str, amounts_path: str, names: list[str], month: str, name: str, amount: float) -> None:
-    """Edit a By Category amount. Expenses are not touched."""
+def set_category_amount(path: str, amounts_path: str, names: list[str], month: str, name: str, amount: float,
+                        include_paid: bool = False) -> None:
+    """Edit a By Category amount.
+
+    A paid row is refused unless `include_paid` (Predicted Monthly Expenses);
+    then the expense entry it created gets the new amount too, so the row,
+    its expense and the month totals stay in step.
+    """
     with _lock:
+        rows = load(path)
         saved = _load_for(amounts_path, names, month)
-        if _category(load(path), saved, month, name)["paid"]:
+        row = _category(rows, saved, month, name)
+        if row["paid"] and not include_paid:
             raise ExpenseError("Delete the expense entry to edit this amount.")
-        saved[month][name]["amount"] = amount
-        _save_amounts(amounts_path, saved)
+        state = saved.setdefault(month, {}).setdefault(name, {"amount": amount, "description": row["description"]})
+        state["amount"] = amount
+        if not row["paid"]:
+            _save_amounts(amounts_path, saved)
+            return
+        for r in rows:
+            if r.get("sourceCategoryId") == row["id"]:
+                r["amount"] = amount
+        _write_together([(amounts_path, _json(saved)), (path, _json(rows[::-1]))])
 
 
 def remove_category(path: str, amounts_path: str, names: list[str], month: str, name: str) -> None:
